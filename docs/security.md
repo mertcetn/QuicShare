@@ -1,19 +1,42 @@
 # Security Baseline
 
-> **Status:** Baseline requirements — security controls are not yet implemented. This document will expand into a full threat model and audit record as phases are completed.
+> **Status:** Phase 1 identity, key-storage, paired-device store, and SPAKE2 pairing controls are implemented in `quicshare-core`. Later-phase controls (transport allowlist, file transfer hardening, clipboard privacy, server E2E, fuzzing) are planned and will expand this document into a full threat model.
 
 ## Core Requirements
 
-- **Pairing:** Pairing codes have low entropy and must use PAKE (e.g., SPAKE2), never be sent in the clear, expire quickly (e.g., 2 minutes), be single-use, and enforce attempt rate limits (e.g., 5 attempts before lockout and code regeneration).
-- **Peer authentication:** After pairing, each device stores the peer's public key and authenticates all subsequent connections against pinned keys. No trust-on-first-use without the pairing code.
-- **Secrets handling:** Use constant-time comparisons for secrets and `zeroize` key material and pairing codes when dropped. Never log secrets, keys, or clipboard contents.
-- **Key storage:** Store device private keys in the OS keychain where available; otherwise store them in a file with owner-only permissions.
-- **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device.
-- **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles.
-- **End-to-end encryption for server paths:** The optional self-hosted server must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps.
-- **Input hardening:** Enforce receiver limits on network messages and offers, sanitize filenames, and fuzz all parsers that handle network input (planned in Phase 11).
-- **Unsafe code policy:** Workspace sets `unsafe_code = "deny"`. Any future unavoidable `unsafe` block must be isolated and justified.
+- **Pairing:** Pairing codes have low entropy and use SPAKE2 (`Ed25519Group`). Codes are never sent in the clear, expire after 120 seconds by default, are single-use, and enforce a 5-attempt lockout limit before requiring a new code. (Implemented in Phase 1.)
+- **Peer authentication:** After pairing, each device stores the peer's Ed25519 public key (`DeviceId`). All subsequent connections will be authenticated against pinned keys (Phase 2). No trust-on-first-use without the pairing code.
+- **Secrets handling:** Constant-time comparisons (`subtle`) are used for secret equality; `zeroize` / `Zeroizing` clears key material, pairing codes, and plaintext proof buffers on drop. Custom `Debug` implementations redact `DeviceIdentity`, `PairingCode`, and `PairingOffer`. Never log secrets, keys, or clipboard contents.
+- **Key storage:** `OsKeyringStore` uses the OS credential store on desktop targets (`windows-native`, `apple-native`, `linux-native`); `FileKeyStore` provides atomic writes with `0o600` permissions on Unix (and `0o700` on newly created parent directories).
+- **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Planned.)
+- **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. (Planned.)
+- **End-to-end encryption for server paths:** The optional self-hosted server (`iroh-relay` / storage) must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps. (Planned.)
+- **Input hardening:** Enforce strict byte-length limits before CBOR deserialization, validate device names (non-empty, max 128 chars, no control characters), sanitize filenames (Phase 3), and fuzz all network-facing parsers (Phase 11).
+- **Unsafe code policy:** Workspace sets `unsafe_code = "deny"`.
 
-## Dependency Evaluation
+## Dependency Security Assessment (Phase 1)
 
-Before adding any external dependency, assess its necessity, maintenance status, license compatibility with `GPL-3.0-only`, target-platform support, known vulnerabilities, and publisher trustworthiness.
+Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookups. Every crate below is license-compatible with `GPL-3.0-only`, and no active RustSec advisories were found for these pinned versions at assessment time.
+
+| Crate | Version | License | Notes / Material Risks & Uncertainties |
+|---|---|---|---|
+| `ed25519-dalek` | `3.0.0` | `BSD-3-Clause` | Default features include `fast, zeroize`. Resolves historical `RUSTSEC-2022-0093` (fixed in v2.0+). `verify_strict` used for pairing proofs. |
+| `spake2` | `0.4.0` | `MIT OR Apache-2.0` | **Risk / uncertainty:** RustCrypto notes `spake2` has not undergone an independent third-party cryptographic audit. Uses older transitive `rand_core 0.6` / `curve25519-dalek` line; monitor for `spake2 0.5` stabilization and audit updates. |
+| `chacha20poly1305` | `0.11.0` | `Apache-2.0 OR MIT` | Pure Rust AEAD (`zeroize` feature enabled). No active RustSec advisories for the RustCrypto crate. |
+| `blake3` | `1.8.9` | `CC0-1.0 OR Apache-2.0 OR Apache-2.0 WITH LLVM-exception` | Used for transcript hashing and directional key derivation (`derive_key`). |
+| `ciborium` | `0.2.2` | `Apache-2.0` | Actively maintained replacement for unmaintained `serde_cbor` (`RUSTSEC-2021-0127`). Receiver size limits are enforced before decoding. |
+| `serde` | `1.0.230` | `MIT OR Apache-2.0` | Standard serialization framework (`derive` feature). |
+| `serde_bytes` | `0.11.19` | `MIT OR Apache-2.0` | Encodes keys, signatures, and ciphertext as raw CBOR byte strings. |
+| `zeroize` | `1.9.2` | `Apache-2.0 OR MIT` | Memory clearing for secret keys, pairing codes, and intermediate buffers. |
+| `subtle` | `2.6.1` | `BSD-3-Clause` | Constant-time equality checks for secrets. |
+| `getrandom` | `0.4.4` | `MIT OR Apache-2.0` | OS CSPRNG access for key, nonce, and pairing code generation. |
+| `thiserror` | `2.0.24` | `MIT OR Apache-2.0` | Typed error definitions without leaking secret values. |
+| `tracing` | `0.1.45` | `MIT` | Structured logging (sizes, counts, error kinds, short device IDs only). |
+| `tempfile` | `3.27.0` | `MIT OR Apache-2.0` | Atomic temp-file persistence and isolated unit/integration tests. |
+| `keyring` | `3.6.3` | `MIT OR Apache-2.0` | Desktop-only target-conditional features (`windows-native`, `apple-native`, `linux-native`). **Platform notes:** see below. |
+
+### Known Key-Storage Caveats
+
+- **Windows `FileKeyStore`:** Relies on parent user-profile directory ACLs rather than setting explicit per-file Windows DACLs. On Windows, prefer `OsKeyringStore` (Windows Credential Manager) with `FileKeyStore` only as a fallback.
+- **Linux `linux-native` (`linux-keyutils`):** Avoids C/D-Bus build dependencies (`dbus-secret-service`), but Linux kernel keyrings are typically session-scoped unless a persistent keyring is configured. Wrap `OsKeyringStore` in `FallbackKeyStore` with `FileKeyStore` (`0o600`) for durable storage where needed.
+- **Absence of known CVEs is not proof of safety:** Automated `cargo audit` and `cargo deny` checks are planned for Phase 11 (and may be added to CI earlier).

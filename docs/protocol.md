@@ -1,16 +1,35 @@
-# Protocol Specification (Draft)
+# Protocol Specification
 
-> **Status:** Draft — not yet implemented. Wire format and transport foundation depend on open Decisions **D1** (`quinn` vs `iroh`) and **D2** (`postcard` vs CBOR vs other) in [PROJECT.md](PROJECT.md).
+> **Status:** Pairing protocol (Phase 1) is implemented in `quicshare-core`. Transport, control-stream, and file-transfer sections (Phase 2+) remain **draft / not yet implemented**.
+>
+> **Finalized decisions:**
+> - **D1 (Transport):** `iroh` (`1.x`) — public relays/discovery disabled by default; see [ADR 0002](adr/0002-transport-iroh.md).
+> - **D2 (Wire format):** CBOR (RFC 8949) via `ciborium`; see [ADR 0003](adr/0003-wire-format-cbor.md).
 
-## Overview
+## Pairing Protocol (Phase 1 — Implemented)
+
+Pairing binds two devices' Ed25519 identities over an untrusted temporary byte-message channel using a short, single-use, user-entered code.
+
+- **Pairing code:** 6 decimal ASCII digits (displayed as `XXX-XXX`), generated via `getrandom` with rejection sampling (no modulo bias). Default TTL: **120 seconds**. Default attempt limit: **5 attempts** before lockout. Single-use: cleared and zeroized immediately upon completion, expiry, or final attempt start.
+- **PAKE:** SPAKE2 over `Ed25519Group` (`spake2 0.4.0`), with domain-separated identities:
+  - Initiator (Side A, displays code): `quicshare-pair-v1-initiator`
+  - Responder (Side B, enters code): `quicshare-pair-v1-responder`
+- **Transcript & key derivation:**
+  - `transcript = BLAKE3("quicshare-pairing-v1-transcript" || len_be32(msg_a) || msg_a || len_be32(msg_b) || msg_b)`
+  - `key_a_to_b = BLAKE3::derive_key("quicshare pairing v1 a->b aead key", shared_key || transcript)`
+  - `key_b_to_a = BLAKE3::derive_key("quicshare pairing v1 b->a aead key", shared_key || transcript)`
+- **Key confirmation & identity binding:** Each side constructs a CBOR `IdentityProof { device_id, device_name, transcript_sig }`, where `transcript_sig` is a 64-byte Ed25519 signature over `quicshare-pairing-v1-identity-proof || role_byte || len_be32(msg_a) || msg_a || len_be32(msg_b) || msg_b || device_id || len_be32(device_name) || device_name`. The proof is encrypted with ChaCha20-Poly1305 using the directional key, a fresh random 12-byte nonce, and `aad = transcript`. Receivers verify the signature using `VerifyingKey::verify_strict` and reject self-pairing (`peer_id == local_id`).
+- **Wire messages (CBOR, max 4096 bytes by default enforced before decoding):**
+  1. `A → B`: `InitiatorHello { spake_msg }`
+  2. `B → A`: `ResponderFinish { spake_msg, nonce, encrypted_identity }`
+  3. `A → B`: `InitiatorFinish { nonce, encrypted_identity }`
+- **Failure behavior:** Wrong code or tampered ciphertext fails AEAD authentication with a generic `AuthenticationFailed` error and never leaks the expected code.
+
+## Transport & Control Stream (Phase 2+ — Draft / Not Yet Implemented)
 
 - **ALPN identifier:** `quicshare/1`
-- **Authentication:** Mutual authentication using pinned device public keys. Unpaired peers are rejected at the handshake, except during the pairing flow.
-
-## Control Stream
-
-- First bidirectional stream opened on a connection.
-- Messages are length-prefixed (`u32` big-endian) and serialized using the format chosen in Decision D2.
+- **Authentication:** Mutual authentication via Ed25519 device public keys (`iroh`). Unpaired peers are rejected immediately on accept outside an explicit pairing session.
+- **Control stream:** First bidirectional stream opened on a connection. Messages are length-prefixed (`u32` big-endian) and CBOR-encoded (`ciborium`).
 
 ### Planned v1 Messages
 
@@ -22,33 +41,30 @@
 - `ClipboardUpdate { seq, origin_device_id, mime, payload | blob_ref }`
 - `Ping` / `Pong`
 
-## Data Streams
+## Data Streams (Phase 3 — Draft / Not Yet Implemented)
 
 - One unidirectional stream per file.
 - Stream starts with a header containing `(transfer_id, file_index, offset)`, followed by raw chunks (e.g., 256 KiB).
 - Receiver streams directly to a temporary file, verifies the BLAKE3 hash of the entire file upon completion, and atomically renames it.
 
-## Resume
+## Resume (Phase 3 — Draft)
 
 - Receiver reports the number of bytes already verified.
 - Sender restarts streaming from that offset.
 
 ## Limits (Enforced by Receiver)
 
-- Maximum control message size
-- Maximum files per offer
-- Maximum filename length
-- Maximum concurrent transfers
+- Maximum pairing wire message size: `4096` bytes (implemented in Phase 1).
+- Maximum paired-device store file size: `1 MiB` (implemented in Phase 1).
+- Maximum control message size, files per offer, filename length, and concurrent transfers will be finalized in Phase 3.
 
-Exact numeric defaults will be specified during Phase 3.
-
-## Filename Safety
+## Filename Safety (Phase 3 — Draft)
 
 Receiver must never trust sender-provided paths:
 
 - Strip directory/path components.
 - Reject `..`, absolute paths, reserved Windows device names, and control characters.
 
-## Fallback Transport
+## Fallback Transport (Phase 7 — Draft)
 
-- If UDP/QUIC is blocked on a network, fall back to a TCP+TLS or WebSocket relay through the optional self-hosted server (planned for Phase 7).
+- If UDP/QUIC is blocked on a network, fall back to a self-hosted `iroh-relay` (see [ADR 0002](adr/0002-transport-iroh.md)).

@@ -4,9 +4,10 @@ QuicShare is an open-source, cross-platform tool for fast file sharing and clipb
 
 ## Status
 
-**Phase 0 — Workspace and CI skeleton.**
+**Phase 1 — Identity and pairing (`quicshare-core`).**
 
-Only the Cargo workspace layout, placeholder crates, documentation skeleton, and GitHub Actions workflows exist right now. Pairing, LAN discovery, encrypted transfers, clipboard sync, server relay/storage, desktop UI, Android UI, and web UI are **planned** and not yet implemented.
+- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), and SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing state machine with code expiry, single-use enforcement, and attempt limiting.
+- Planned (not yet implemented): LAN discovery and `iroh` transport (Phase 2), file transfer protocol (Phase 3), CLI (Phase 4), clipboard sync (Phase 5), desktop UI (Phase 6), self-hosted server (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
 
 See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision points.
 
@@ -16,7 +17,7 @@ See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision po
 QuicShare/
 ├─ Cargo.toml                  # Rust workspace definition
 ├─ crates/
-│  ├─ quicshare-core/          # Core library (skeleton)
+│  ├─ quicshare-core/          # Identity, pairing, and paired-device store
 │  ├─ quicshare-cli/           # CLI binary (skeleton)
 │  ├─ quicshare-server/        # Self-hosted server binary (skeleton)
 │  └─ quicshare-ffi/           # Android FFI library crate (skeleton)
@@ -40,12 +41,12 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
 ```
 
-At present, builds and tests have only been run locally on Windows (`x86_64-pc-windows-msvc`). Cross-platform verification on Linux and macOS is configured in `.github/workflows/ci.yml` and runs once pushed to GitHub.
+CI (`.github/workflows/ci.yml`) runs formatting, Clippy, and tests on Windows, Linux, and macOS on every push to `master` and `release`. Phase 0 CI passed on all three platforms.
 
 ## Documentation
 
 - [Architecture](docs/architecture.md)
-- [Protocol (draft)](docs/protocol.md)
+- [Protocol](docs/protocol.md)
 - [Security baseline](docs/security.md)
 - [Architecture Decision Records](docs/adr/README.md)
 - [Implementation Roadmap](docs/PROJECT.md)

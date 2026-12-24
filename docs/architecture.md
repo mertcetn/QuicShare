@@ -2,23 +2,38 @@
 
 This document tracks the implemented architecture of QuicShare and is updated whenever components are added, changed, or removed.
 
-## Current State (Phase 0)
-
-Only the Rust Cargo workspace skeleton exists. There are no external crate dependencies yet.
+## Current State (Phase 1 — Identity & Pairing in `quicshare-core`)
 
 ```mermaid
 flowchart TD
-    cli["quicshare-cli (bin)"] --> core["quicshare-core (lib)"]
-    server["quicshare-server (bin)"] --> core
-    ffi["quicshare-ffi (lib)"] --> core
+    cli["quicshare-cli (bin, skeleton)"] --> core["quicshare-core (lib)"]
+    server["quicshare-server (bin, skeleton)"] --> core
+    ffi["quicshare-ffi (lib, skeleton)"] --> core
+
+    subgraph core_mods["quicshare-core modules"]
+        error["error"]
+        identity["identity (Ed25519 + KeyStore)"]
+        store["store (PairedDeviceStore)"]
+        pairing["pairing (SPAKE2 + BLAKE3 + ChaCha20Poly1305 + CBOR)"]
+        pairing --> identity
+        pairing --> store
+        store --> identity
+        identity --> error
+        store --> error
+        pairing --> error
+    end
 ```
 
-### Implemented Crates
+### Implemented Crates & Modules
 
-- `crates/quicshare-core` — Library skeleton exposing `version()`. Intended to hold identity, pairing, discovery, transport, protocol, crypto, and clipboard abstractions in later phases.
-- `crates/quicshare-cli` — Binary skeleton printing its banner and `quicshare-core` version. Intended to become the CLI front end and integration test harness (Phase 4).
-- `crates/quicshare-server` — Binary skeleton printing its banner and `quicshare-core` version. Intended to become the optional self-hosted relay/storage server (Phase 7).
-- `crates/quicshare-ffi` — Library skeleton exposing `core_version()`. Intended to expose UniFFI bindings for Android (Phase 8).
+- `crates/quicshare-core`:
+  - `error` — Typed `thiserror` errors (`IdentityError`, `StoreError`, `PairingError`, `CoreError`) designed not to leak secrets.
+  - `identity` — Ed25519 `DeviceId` and `DeviceIdentity` (`ed25519-dalek` with `zeroize`), `KeyStore` trait, `MemoryKeyStore`, atomic `FileKeyStore` (`0o600` on Unix), desktop `OsKeyringStore` (`keyring`), and `FallbackKeyStore`.
+  - `store` — `PairedDevice` metadata, device-name validation, `PairedDeviceStore` trait, `MemoryPairedDeviceStore`, and atomic versioned-CBOR `FilePairedDeviceStore`.
+  - `pairing` — Six-digit single-use `PairingCode` (rejection-sampled, `Zeroizing`, constant-time equality), `PairingConfig` (120s TTL, 5 max attempts, 4096-byte wire limit), CBOR wire messages (`ciborium`), `PairingOffer` (Side A), `PairingJoiner` (Side B), and `pair_in_process` helper.
+- `crates/quicshare-cli` — Binary skeleton printing its banner and `quicshare-core` version (planned CLI in Phase 4).
+- `crates/quicshare-server` — Binary skeleton printing its banner and `quicshare-core` version (planned self-hosted server in Phase 7).
+- `crates/quicshare-ffi` — Library skeleton exposing `core_version()` (planned UniFFI bindings in Phase 8).
 
 ### Workspace Lint Policy
 
@@ -31,6 +46,11 @@ flowchart TD
 - `apps/android` — Kotlin/Jetpack Compose Android client using `quicshare-ffi` (Phase 8).
 - `apps/web` — Static web UI embedded in and served by `quicshare-server` (Phase 9).
 
-## Open Architectural Decisions
+## Architectural Decisions
 
-See Section 9 of [PROJECT.md](PROJECT.md) for open decision points (D1–D4, D6). Completed decisions are recorded in [docs/adr/](adr/README.md).
+Completed decisions are recorded in [docs/adr/](adr/README.md):
+- [ADR 0001](adr/0001-license-gpl-3.0.md) — `GPL-3.0-only` license (D5)
+- [ADR 0002](adr/0002-transport-iroh.md) — `iroh` transport foundation (D1)
+- [ADR 0003](adr/0003-wire-format-cbor.md) — CBOR / `ciborium` wire format (D2)
+
+Open decision points (D3, D4, D6) remain in Section 9 of [PROJECT.md](PROJECT.md).
