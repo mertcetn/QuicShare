@@ -2,7 +2,7 @@
 
 This document tracks the implemented architecture of QuicShare and is updated whenever components are added, changed, or removed.
 
-## Current State (Phase 2 — LAN Discovery & Authenticated Transport in `quicshare-core`)
+## Current State (Phase 3 — File Transfer Protocol in `quicshare-core`)
 
 ```mermaid
 flowchart TD
@@ -18,6 +18,13 @@ flowchart TD
         discovery["discovery (mdns-sd, _quicshare._udp.local.)"]
         transport["transport (iroh QUIC, RelayMode::Disabled, allowlist hook)"]
         conn_mgr["conn_manager (event-driven accept/dial + backoff)"]
+        protocol["protocol (CBOR framing, filename safety, limits)"]
+        transfer["transfer (streaming 256 KiB chunks, BLAKE3, resume)"]
+        transfer --> protocol
+        transfer --> identity
+        transfer --> error
+        protocol --> identity
+        protocol --> error
         conn_mgr --> discovery
         conn_mgr --> transport
         conn_mgr --> store
@@ -39,13 +46,15 @@ flowchart TD
 ### Implemented Crates & Modules
 
 - `crates/quicshare-core`:
-  - `error` — Typed `thiserror` errors (`IdentityError`, `StoreError`, `PairingError`, `DiscoveryError`, `TransportError`, `CoreError`) designed not to leak secrets.
+  - `error` — Typed `thiserror` errors (`IdentityError`, `StoreError`, `PairingError`, `DiscoveryError`, `TransportError`, `TransferError`, `CoreError`) designed not to leak secrets.
   - `identity` — Ed25519 `DeviceId` and `DeviceIdentity` (`ed25519-dalek` with `zeroize`), `KeyStore` trait, `MemoryKeyStore`, atomic `FileKeyStore` (`0o600` on Unix), desktop `OsKeyringStore` (`keyring`), and `FallbackKeyStore`.
   - `store` — `PairedDevice` metadata, device-name validation, `PairedDeviceStore` trait, `MemoryPairedDeviceStore`, and atomic versioned-CBOR `FilePairedDeviceStore`.
   - `pairing` — Six-digit single-use `PairingCode` (rejection-sampled, `Zeroizing`, constant-time equality), `PairingConfig` (120s TTL, 5 max attempts, 4096-byte wire limit), CBOR wire messages (`ciborium`), `PairingOffer` (Side A), `PairingJoiner` (Side B), and `pair_in_process` helper.
   - `discovery` — Event-driven mDNS advertiser/browser (`mdns-sd`) for `_quicshare._udp.local.` advertising only an opaque BLAKE3 device ID hash (`v=1`, `id=<32-char hex>`), plus pure TXT/address validation and paired-peer hash resolution.
   - `transport` — Authenticated `iroh` QUIC endpoint (`QuicShareEndpoint`, ALPN `quicshare/1`) built from `Endpoint::builder(presets::Minimal)` (`RelayMode::Disabled`, no public lookup services), enforcing the paired-peer allowlist in `EndpointHooks` (`before_connect` and `after_handshake`).
   - `conn_manager` — Event-driven `ConnectionManager` connecting to discovered paired peers, tracking live connections, emitting `ConnectionEvent`s, and reconnecting on disconnect/failure with exponential backoff (`BackoffPolicy`).
+  - `protocol` — Length-prefixed (`u32` big-endian) CBOR control messages and data-stream headers, `TransferId`, receiver-side offer limits, and strict cross-platform filename validation.
+  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
 - `crates/quicshare-cli` — Binary skeleton printing its banner and `quicshare-core` version (planned CLI in Phase 4).
 - `crates/quicshare-server` — Binary skeleton printing its banner and `quicshare-core` version (planned self-hosted server in Phase 7).
 - `crates/quicshare-ffi` — Library skeleton exposing `core_version()` (planned UniFFI bindings in Phase 8).

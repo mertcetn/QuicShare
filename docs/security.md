@@ -11,7 +11,7 @@
 - **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Planned.)
 - **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. (Planned.)
 - **End-to-end encryption for server paths:** The optional self-hosted server (`iroh-relay` / storage) must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps. (Planned.)
-- **Input hardening:** Enforce strict byte-length limits before CBOR deserialization, validate device names (non-empty, max 128 chars, no control characters), sanitize filenames (Phase 3), and fuzz all network-facing parsers (Phase 11).
+- **Input hardening:** Enforce strict byte-length limits before CBOR deserialization (256 KiB control frames, 256-byte data headers, 4096-byte pairing frames), validate device names (non-empty, max 128 chars, no control characters), strictly validate filenames (reject traversal, separators, Windows reserved names, control chars, trailing dots/spaces, >255 bytes), enforce offer and concurrency limits, verify full-file BLAKE3 hashes before atomic rename, and fuzz all network-facing parsers (Phase 11).
 - **Unsafe code policy:** Workspace sets `unsafe_code = "deny"`.
 
 ## Dependency Security Assessment (Phase 1)
@@ -36,7 +36,8 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `keyring` | `3.6.3` | `MIT OR Apache-2.0` | Desktop-only target-conditional features (`windows-native`, `apple-native`, `linux-native`). **Platform notes:** see below. |
 | `iroh` | `1.7.0` | `MIT OR Apache-2.0` | QUIC/P2P transport (`default-features = false`, `tls-ring-ml-kem`). Public n0 relays and DNS/Pkarr discovery disabled via `Endpoint::builder(presets::Minimal)`; paired-peer allowlist enforced in `EndpointHooks`. **Note:** pulls in `ring` (audited C/assembly crypto) transitively. |
 | `mdns-sd` | `0.23.1` | `Apache-2.0 OR MIT` | Event-driven LAN mDNS discovery (`async` feature via `flume`). Only an opaque domain-separated BLAKE3 device ID hash is advertised in TXT records (no device name or raw key). |
-| `tokio` | `1.55.0` | `MIT` | Async runtime (`rt-multi-thread`, `macros`, `sync`, `time`, `net`). Includes fixes for `RUSTSEC-2026-0384` (fixed in `1.54.1`) and `RUSTSEC-2025-0023` (fixed in `1.44.2`). |
+| `tokio` | `1.55.0` | `MIT` | Async runtime (`fs`, `io-util`, `macros`, `net`, `rt-multi-thread`, `sync`, `time`). Includes fixes for `RUSTSEC-2026-0384` (fixed in `1.54.1`) and `RUSTSEC-2025-0023` (fixed in `1.44.2`). |
+| `proptest` | `1.12.0` | `MIT OR Apache-2.0` | Dev-dependency only for property-based framing and parser safety tests. Not linked into production binaries. |
 
 ### Known Key-Storage Caveats
 

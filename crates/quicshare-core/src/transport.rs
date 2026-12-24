@@ -3,7 +3,8 @@ use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
 use std::sync::Arc;
 
 use iroh::endpoint::{
-    AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, presets,
+    AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, QuicTransportConfig,
+    VarInt, presets,
 };
 use iroh::{Endpoint, EndpointAddr, EndpointId, PublicKey, SecretKey, TransportAddr};
 
@@ -109,9 +110,16 @@ impl QuicShareEndpoint {
         let secret_bytes = identity.secret_bytes();
         let secret_key = SecretKey::from_bytes(&secret_bytes);
 
+        let quic_config = QuicTransportConfig::builder()
+            .stream_receive_window(VarInt::from_u32(16 * 1024 * 1024))
+            .receive_window(VarInt::from_u32(32 * 1024 * 1024))
+            .send_window(32 * 1024 * 1024)
+            .build();
+
         let mut builder = Endpoint::builder(presets::Minimal)
             .secret_key(secret_key)
             .alpns(vec![QUICSHARE_ALPN.to_vec()])
+            .transport_config(quic_config)
             .hooks(PairedPeerHook { store });
 
         if let Some(addr_v4) = config.bind_addr_v4 {

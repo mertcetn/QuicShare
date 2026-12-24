@@ -1,6 +1,6 @@
 # Protocol Specification
 
-> **Status:** Pairing (Phase 1) and LAN discovery / authenticated transport (Phase 2) are implemented in `quicshare-core`. Control-stream messaging and file transfer sections (Phase 3+) remain **draft / not yet implemented**.
+> **Status:** Pairing (Phase 1), LAN discovery / authenticated transport (Phase 2), and file transfer protocol (Phase 3) are implemented in `quicshare-core`. Clipboard sync (Phase 5) and relay fallback (Phase 7) remain **draft / not yet implemented**.
 >
 > **Finalized decisions:**
 > - **D1 (Transport):** `iroh` (`1.x`) — public relays/discovery disabled by default; see [ADR 0002](adr/0002-transport-iroh.md).
@@ -41,43 +41,50 @@ Pairing binds two devices' Ed25519 identities over an untrusted temporary byte-m
 - **Authentication & allowlist:** Mutual Ed25519 TLS authentication. `EndpointHooks` checks the paired-device store in both `before_connect` and `after_handshake`, rejecting any unpaired peer with application error code `0x1001` (`unpaired device`) before application streams are exposed.
 - **Connection management:** Event-driven accept and discovery tasks with exponential backoff reconnect (`initial = 500ms`, `max = 30s`, `multiplier = 2`).
 
-## Control Stream (Phase 3 — Draft / Not Yet Implemented)
+## Control Stream (Phase 3 — Implemented)
 
-- First bidirectional stream opened on a connection. Messages are length-prefixed (`u32` big-endian) and CBOR-encoded (`ciborium`).
+- First bidirectional stream opened per transfer session. Messages are length-prefixed (`u32` big-endian) and CBOR-encoded (`ciborium`). Receivers validate the declared length against `max_control_message_bytes` before allocating.
 
-### Planned v1 Messages
+### v1 Control Messages
 
 - `Hello { version, device_id, device_name, capabilities }`
-- `TransferOffer { transfer_id, files: [{ name, size, blake3_root? }] }`
-- `OfferResponse { transfer_id, accept: bool, reason? }`
+- `TransferOffer { transfer_id, files: [{ name, size, blake3_hash? }] }`
+- `OfferResponse { transfer_id, accept, reason?, resume_offsets }`
 - `TransferProgress { transfer_id, bytes }` (optional, rate limited)
 - `TransferDone { transfer_id }` / `TransferAbort { transfer_id, reason }`
-- `ClipboardUpdate { seq, origin_device_id, mime, payload | blob_ref }`
+- `ClipboardUpdate { seq, origin_device_id, mime, payload }` (wire type defined; sync logic planned for Phase 5)
 - `Ping` / `Pong`
 
-## Data Streams (Phase 3 — Draft / Not Yet Implemented)
+## Data Streams (Phase 3 — Implemented)
 
-- One unidirectional stream per file.
-- Stream starts with a header containing `(transfer_id, file_index, offset)`, followed by raw chunks (e.g., 256 KiB).
-- Receiver streams directly to a temporary file, verifies the BLAKE3 hash of the entire file upon completion, and atomically renames it.
+- One unidirectional QUIC stream per file (skipped when `resume_offset == size`).
+- Stream starts with a length-prefixed CBOR `DataStreamHeader { transfer_id, file_index, offset }` (max `256` bytes), followed by raw file chunks (`256 KiB` default reusable buffer).
+- Receiver streams into a deterministic partial file (`.quicshare-<16-byte BLAKE3 key>.part`), enforces exact offered byte length, calls `sync_all()`, verifies full-file BLAKE3 hash against `blake3_hash`, closes the handle, and atomically renames to the final destination (default collision policy: `Rename`).
 
-## Resume (Phase 3 — Draft)
+## Resume (Phase 3 — Implemented)
 
-- Receiver reports the number of bytes already verified.
-- Sender restarts streaming from that offset.
+- Receiver inspects any existing `.part` file matching `(peer_id, name, size, blake3_hash)` and returns `resume_offsets` inside `OfferResponse`.
+- Sender seeks to each file's offset and transmits only remaining bytes.
+- Receiver hashes the existing prefix `0..offset` sequentially using the reusable buffer before appending remaining chunks and verifying the full-file hash.
 
-## Limits (Enforced by Receiver)
+## Limits (Enforced by Receiver — Phase 3)
 
-- Maximum pairing wire message size: `4096` bytes (implemented in Phase 1).
-- Maximum paired-device store file size: `1 MiB` (implemented in Phase 1).
-- Maximum control message size, files per offer, filename length, and concurrent transfers will be finalized in Phase 3.
+- Maximum pairing wire message size: `4096` bytes.
+- Maximum paired-device store file size: `1 MiB`.
+- Maximum control message payload size: `256 KiB`.
+- Maximum data-stream header payload size: `256` bytes.
+- Maximum files per offer: `1024`.
+- Maximum filename length: `255` UTF-8 bytes.
+- Maximum concurrent incoming transfers: `4`.
+- Default streaming chunk size: `256 KiB`.
 
-## Filename Safety (Phase 3 — Draft)
+## Filename Safety (Phase 3 — Implemented)
 
-Receiver must never trust sender-provided paths:
+Receiver never trusts sender-provided paths:
 
-- Strip directory/path components.
-- Reject `..`, absolute paths, reserved Windows device names, and control characters.
+- Rejects empty/whitespace-only names, `.`, `..`, path separators (`/`, `\`), Windows forbidden characters (`: < > " | ? *`), control characters, trailing dots or spaces, names exceeding `255` bytes, and reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, with or without extension).
+- Rejects duplicate filenames within an offer (case-insensitive).
+- Senders also strip parent directory components via `extract_safe_filename` before sending.
 
 ## Fallback Transport (Phase 7 — Draft)
 

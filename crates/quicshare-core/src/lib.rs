@@ -3,7 +3,9 @@ pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod pairing;
+pub mod protocol;
 pub mod store;
+pub mod transfer;
 pub mod transport;
 
 pub use conn_manager::{
@@ -14,7 +16,8 @@ pub use discovery::{
     device_id_hash, is_valid_device_id_hash, parse_discovered_service, resolve_paired_peer,
 };
 pub use error::{
-    CoreError, DiscoveryError, IdentityError, PairingError, StoreError, TransportError,
+    CoreError, DiscoveryError, IdentityError, PairingError, StoreError, TransferError,
+    TransportError,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use identity::OsKeyringStore;
@@ -26,9 +29,22 @@ pub use pairing::{
     PairingJoiner, PairingOffer, PairingWireMessage, PendingJoiner, PendingOfferAttempt,
     pair_in_process, pair_in_process_at,
 };
+pub use protocol::{
+    ClipboardPayload, ControlMessage, DEFAULT_CHUNK_SIZE, DEFAULT_MAX_CONCURRENT_TRANSFERS,
+    DEFAULT_MAX_CONTROL_MESSAGE_BYTES, DEFAULT_MAX_DATA_HEADER_BYTES, DEFAULT_MAX_FILENAME_BYTES,
+    DEFAULT_MAX_FILES_PER_OFFER, DataStreamHeader, FileMetadata, PROTOCOL_VERSION, ProtocolLimits,
+    TransferId, decode_control_message, decode_data_header, encode_control_message,
+    encode_data_header, extract_safe_filename, read_control_message, read_data_header,
+    validate_filename, validate_transfer_offer, write_control_message, write_data_header,
+};
 pub use store::{
     FilePairedDeviceStore, MemoryPairedDeviceStore, PairedDevice, PairedDeviceStore,
     validate_device_name,
+};
+pub use transfer::{
+    FileCollisionPolicy, ReceivedFile, SendSummary, TransferCancelHandle, TransferOfferInfo,
+    TransferProgressEvent, TransferReceiver, TransferSummary, cancel_channel, hash_file_streaming,
+    resume_part_path, send_files,
 };
 pub use transport::{
     ERR_CODE_UNPAIRED_PEER, QUICSHARE_ALPN, QuicShareEndpoint, TransportConfig,

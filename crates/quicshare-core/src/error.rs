@@ -134,6 +134,71 @@ pub enum TransportError {
     Store(#[from] StoreError),
 }
 
+/// Errors produced by protocol framing, filename validation, or file transfers.
+#[derive(Debug, Error)]
+pub enum TransferError {
+    #[error("invalid filename: {0}")]
+    InvalidFilename(&'static str),
+
+    #[error("transfer offer must contain at least one file")]
+    EmptyOffer,
+
+    #[error("transfer offer contains duplicate filenames")]
+    DuplicateFilename,
+
+    #[error("transfer offer contains {count} files (maximum is {max})")]
+    TooManyFiles { count: usize, max: usize },
+
+    #[error("maximum concurrent transfers ({max}) reached")]
+    TooManyConcurrentTransfers { max: usize },
+
+    #[error("protocol frame of {size} bytes exceeds maximum of {max} bytes")]
+    FrameTooLarge { size: usize, max: usize },
+
+    #[error("invalid protocol frame: {0}")]
+    InvalidFrame(String),
+
+    #[error("unexpected control message for current transfer state")]
+    UnexpectedMessage,
+
+    #[error("invalid data stream header: {0}")]
+    InvalidHeader(String),
+
+    #[error("invalid resume offset {offset} for file index {file_index} (size {size})")]
+    InvalidResumeOffset {
+        file_index: usize,
+        offset: u64,
+        size: u64,
+    },
+
+    #[error("transfer rejected{}", reason.as_deref().map(|r| format!(": {r}")).unwrap_or_default())]
+    Rejected { reason: Option<String> },
+
+    #[error("transfer aborted: {reason}")]
+    Aborted { reason: String },
+
+    #[error("transfer cancelled")]
+    Cancelled,
+
+    #[error("unexpected file size: expected {expected} bytes, got {actual} bytes")]
+    UnexpectedFileSize { expected: u64, actual: u64 },
+
+    #[error("BLAKE3 hash mismatch for file index {file_index}")]
+    HashMismatch { file_index: usize },
+
+    #[error("protocol stream closed unexpectedly")]
+    StreamClosed,
+
+    #[error("stream I/O error: {0}")]
+    StreamIo(String),
+
+    #[error("file I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("failed to generate random transfer ID")]
+    RandomGeneration,
+}
+
 /// Top-level error type aggregating all `quicshare-core` errors.
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -151,4 +216,7 @@ pub enum CoreError {
 
     #[error(transparent)]
     Transport(#[from] TransportError),
+
+    #[error(transparent)]
+    Transfer(#[from] TransferError),
 }

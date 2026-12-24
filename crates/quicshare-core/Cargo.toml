@@ -32,5 +32,8 @@ keyring = { version = "3.6.3", default-features = false, features = ["apple-nati
 [target.'cfg(target_os = "linux")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["linux-native"] }
 
+[dev-dependencies]
+proptest.workspace = true
+
 [lints]
 workspace = true

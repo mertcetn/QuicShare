@@ -4,10 +4,10 @@ QuicShare is an open-source, cross-platform tool for fast file sharing and clipb
 
 ## Status
 
-**Phase 2 — LAN discovery and authenticated transport (`quicshare-core`).**
+**Phase 3 — File transfer protocol (`quicshare-core`).**
 
-- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing state machine, privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (`RelayMode::Disabled`, handshake allowlist hook), and event-driven connection manager with exponential backoff.
-- Planned (not yet implemented): file transfer protocol (Phase 3), CLI (Phase 4), clipboard sync (Phase 5), desktop UI (Phase 6), self-hosted server (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
+- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing state machine, privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (`RelayMode::Disabled`, handshake allowlist hook), event-driven connection manager with exponential backoff, and streaming file transfer protocol (CBOR control messages, 256 KiB chunks, BLAKE3 verification, resume, cancellation, filename safety, and atomic rename).
+- Planned (not yet implemented): CLI (Phase 4), clipboard sync (Phase 5), desktop UI (Phase 6), self-hosted server (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
 
 See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision points.
 
@@ -48,6 +48,7 @@ CI (`.github/workflows/ci.yml`) runs formatting, Clippy, and tests on Windows, L
 - [Architecture](docs/architecture.md)
 - [Protocol](docs/protocol.md)
 - [Security baseline](docs/security.md)
+- [Performance measurements](docs/perf.md)
 - [Architecture Decision Records](docs/adr/README.md)
 - [Implementation Roadmap](docs/PROJECT.md)
 - [Deferred Ideas](docs/ideas.md)
