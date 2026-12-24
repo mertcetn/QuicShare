@@ -1,0 +1,19 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/quicshare-core",
+    "crates/quicshare-cli",
+    "crates/quicshare-server",
+    "crates/quicshare-ffi",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = "warn"

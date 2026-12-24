@@ -1,0 +1,11 @@
+[package]
+name = "quicshare-ffi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+quicshare-core = { path = "../quicshare-core" }
+
+[lints]
+workspace = true
