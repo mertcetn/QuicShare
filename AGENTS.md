@@ -27,8 +27,8 @@ This file only contains general rulesets and do not contain project-specific rul
 - Maintain exactly two branches: `master` and `release`.
 - Every commit pushed to `release` must automatically trigger a GitHub Actions workflow that builds the project and publishes the resulting artifacts through GitHub Releases.
 - Run and verify tests that the agent can execute without asking the user to repeat them. Request user testing only when visual judgment, physical interaction, unavailable hardware, or another necessary user input is required.
-- Create commits after applicable validation and user authorization. Do not request repeated testing approval for checks the agent can verify. Never treat the user's silence as authorization.
-- When ongoing commits are authorized, commit at logical checkpoints during the phase. Each commit must contain one coherent, independently verified change. Avoid bundling unrelated changes or pausing solely to request approval for an already authorized commit.
+- Create commits autonomously at logical checkpoints after applicable validation passes. Do not pause to request commit authorization or repeated testing approval for checks the agent can verify.
+- Each commit must contain one coherent, independently verified change. Avoid bundling unrelated changes.
 - Without an explicit user instruction, do not discard user changes, rewrite Git history, force-push, or push to `release`.
 
 ## Validation and Task Delivery
