@@ -7,6 +7,8 @@ Non-trivial architectural and project decisions are recorded here in numbered fi
 | ADR | Title | Status |
 |---|---|---|
 | [0001](0001-license-gpl-3.0.md) | Choose GPL-3.0-only license | Accepted |
+| [0002](0002-transport-iroh.md) | Choose `iroh` as the transport foundation | Accepted |
+| [0003](0003-wire-format-cbor.md) | Choose CBOR (`ciborium`) as the wire format | Accepted |
 
 ## Template
 
