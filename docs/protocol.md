@@ -1,6 +1,6 @@
 # Protocol Specification
 
-> **Status:** Pairing protocol (Phase 1) is implemented in `quicshare-core`. Transport, control-stream, and file-transfer sections (Phase 2+) remain **draft / not yet implemented**.
+> **Status:** Pairing (Phase 1) and LAN discovery / authenticated transport (Phase 2) are implemented in `quicshare-core`. Control-stream messaging and file transfer sections (Phase 3+) remain **draft / not yet implemented**.
 >
 > **Finalized decisions:**
 > - **D1 (Transport):** `iroh` (`1.x`) — public relays/discovery disabled by default; see [ADR 0002](adr/0002-transport-iroh.md).
@@ -25,11 +25,25 @@ Pairing binds two devices' Ed25519 identities over an untrusted temporary byte-m
   3. `A → B`: `InitiatorFinish { nonce, encrypted_identity }`
 - **Failure behavior:** Wrong code or tampered ciphertext fails AEAD authentication with a generic `AuthenticationFailed` error and never leaks the expected code.
 
-## Transport & Control Stream (Phase 2+ — Draft / Not Yet Implemented)
+## LAN Discovery (Phase 2 — Implemented)
+
+- **Service type:** `_quicshare._udp.local.`
+- **Instance / host naming:** Opaque `qs-<first 16 hex chars of id hash>` (no device name exposed).
+- **TXT records:**
+  - `v`: `"1"` (protocol version)
+  - `id`: 32 lowercase hex characters — first 16 bytes of `BLAKE3("quicshare-mdns-v1-device-id-hash" || device_id)`
+- Peers filter out self-advertisements, unknown versions, malformed hashes, zero ports, and unspecified IP addresses. Discovered hashes are matched locally against the paired-device store; unpaired hashes are ignored.
+
+## Transport (Phase 2 — Implemented)
 
 - **ALPN identifier:** `quicshare/1`
-- **Authentication:** Mutual authentication via Ed25519 device public keys (`iroh`). Unpaired peers are rejected immediately on accept outside an explicit pairing session.
-- **Control stream:** First bidirectional stream opened on a connection. Messages are length-prefixed (`u32` big-endian) and CBOR-encoded (`ciborium`).
+- **Foundation:** `iroh` (`1.7.0`) built from `Endpoint::builder(presets::Minimal)` (`RelayMode::Disabled`, no public DNS/Pkarr discovery).
+- **Authentication & allowlist:** Mutual Ed25519 TLS authentication. `EndpointHooks` checks the paired-device store in both `before_connect` and `after_handshake`, rejecting any unpaired peer with application error code `0x1001` (`unpaired device`) before application streams are exposed.
+- **Connection management:** Event-driven accept and discovery tasks with exponential backoff reconnect (`initial = 500ms`, `max = 30s`, `multiplier = 2`).
+
+## Control Stream (Phase 3 — Draft / Not Yet Implemented)
+
+- First bidirectional stream opened on a connection. Messages are length-prefixed (`u32` big-endian) and CBOR-encoded (`ciborium`).
 
 ### Planned v1 Messages
 

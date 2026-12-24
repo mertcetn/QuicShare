@@ -1,0 +1,216 @@
+use std::fmt;
+use std::net::{SocketAddr, SocketAddrV4, SocketAddrV6};
+use std::sync::Arc;
+
+use iroh::endpoint::{
+    AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, presets,
+};
+use iroh::{Endpoint, EndpointAddr, EndpointId, PublicKey, SecretKey, TransportAddr};
+
+use crate::error::{IdentityError, TransportError};
+use crate::identity::{DeviceId, DeviceIdentity};
+use crate::store::PairedDeviceStore;
+
+/// ALPN protocol identifier for QuicShare connections.
+pub const QUICSHARE_ALPN: &[u8] = b"quicshare/1";
+
+/// Application error code sent when closing a connection from an unpaired peer.
+pub const ERR_CODE_UNPAIRED_PEER: u32 = 0x1001;
+
+/// Configuration for binding a local `QuicShareEndpoint`.
+///
+/// Per ADR 0002, public `iroh` relays and public DNS/Pkarr discovery remain disabled
+/// by default; custom self-hosted relay configuration is deferred to Phase 7.
+#[derive(Debug, Clone, Default)]
+pub struct TransportConfig {
+    pub bind_addr_v4: Option<SocketAddrV4>,
+    pub bind_addr_v6: Option<SocketAddrV6>,
+}
+
+/// Converts an `iroh::EndpointId` into a validated QuicShare `DeviceId`.
+pub fn device_id_from_endpoint_id(id: EndpointId) -> Result<DeviceId, IdentityError> {
+    DeviceId::from_bytes(*id.as_bytes())
+}
+
+struct PairedPeerHook<S> {
+    store: Arc<S>,
+}
+
+impl<S> fmt::Debug for PairedPeerHook<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PairedPeerHook").finish_non_exhaustive()
+    }
+}
+
+impl<S: PairedDeviceStore + Send + Sync + 'static> EndpointHooks for PairedPeerHook<S> {
+    async fn before_connect(
+        &self,
+        remote_addr: &EndpointAddr,
+        _alpn: &[u8],
+    ) -> BeforeConnectOutcome {
+        let Ok(peer_id) = device_id_from_endpoint_id(remote_addr.id) else {
+            return BeforeConnectOutcome::Reject;
+        };
+        match self.store.contains(&peer_id) {
+            Ok(true) => BeforeConnectOutcome::Accept,
+            Ok(false) => {
+                tracing::warn!(peer = %peer_id.short_id(), "blocked outgoing connect to unpaired peer");
+                BeforeConnectOutcome::Reject
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "store error checking peer allowlist before connect");
+                BeforeConnectOutcome::Reject
+            }
+        }
+    }
+
+    async fn after_handshake<'a>(&'a self, conn: &'a Connection) -> AfterHandshakeOutcome {
+        let Ok(peer_id) = device_id_from_endpoint_id(conn.remote_id()) else {
+            return AfterHandshakeOutcome::Reject {
+                error_code: ERR_CODE_UNPAIRED_PEER.into(),
+                reason: b"invalid peer id".to_vec(),
+            };
+        };
+        match self.store.contains(&peer_id) {
+            Ok(true) => AfterHandshakeOutcome::Accept,
+            Ok(false) => {
+                tracing::warn!(peer = %peer_id.short_id(), "rejected unpaired peer at handshake");
+                AfterHandshakeOutcome::Reject {
+                    error_code: ERR_CODE_UNPAIRED_PEER.into(),
+                    reason: b"unpaired device".to_vec(),
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "store error checking peer allowlist after handshake");
+                AfterHandshakeOutcome::Reject {
+                    error_code: ERR_CODE_UNPAIRED_PEER.into(),
+                    reason: b"allowlist unavailable".to_vec(),
+                }
+            }
+        }
+    }
+}
+
+/// Authenticated QUIC endpoint built on `iroh` with public relays/discovery disabled
+/// and paired-peer allowlist enforcement at handshake time.
+pub struct QuicShareEndpoint {
+    endpoint: Endpoint,
+    device_id: DeviceId,
+}
+
+impl QuicShareEndpoint {
+    /// Binds an `iroh` endpoint configured with `RelayMode::Disabled`, no public lookup
+    /// services, ALPN `quicshare/1`, and the paired-peer handshake allowlist hook.
+    pub async fn bind<S: PairedDeviceStore + Send + Sync + 'static>(
+        identity: &DeviceIdentity,
+        store: Arc<S>,
+        config: TransportConfig,
+    ) -> Result<Self, TransportError> {
+        let secret_bytes = identity.secret_bytes();
+        let secret_key = SecretKey::from_bytes(&secret_bytes);
+
+        let mut builder = Endpoint::builder(presets::Minimal)
+            .secret_key(secret_key)
+            .alpns(vec![QUICSHARE_ALPN.to_vec()])
+            .hooks(PairedPeerHook { store });
+
+        if let Some(addr_v4) = config.bind_addr_v4 {
+            builder = builder
+                .bind_addr(addr_v4)
+                .map_err(|err| TransportError::Bind(err.to_string()))?;
+        }
+        if let Some(addr_v6) = config.bind_addr_v6 {
+            builder = builder
+                .bind_addr(addr_v6)
+                .map_err(|err| TransportError::Bind(err.to_string()))?;
+        }
+
+        let endpoint = builder
+            .bind()
+            .await
+            .map_err(|err| TransportError::Bind(err.to_string()))?;
+        let device_id = identity.device_id();
+        tracing::info!(
+            device = %device_id.short_id(),
+            sockets = endpoint.bound_sockets().len(),
+            "bound QuicShare transport endpoint (relay disabled)"
+        );
+
+        Ok(Self {
+            endpoint,
+            device_id,
+        })
+    }
+
+    pub fn device_id(&self) -> DeviceId {
+        self.device_id
+    }
+
+    pub fn bound_sockets(&self) -> Vec<SocketAddr> {
+        self.endpoint.bound_sockets()
+    }
+
+    /// Returns a bound UDP port (preferring IPv4 if present).
+    pub fn local_port(&self) -> Option<u16> {
+        let sockets = self.endpoint.bound_sockets();
+        sockets
+            .iter()
+            .find(|s| s.is_ipv4())
+            .or_else(|| sockets.first())
+            .map(SocketAddr::port)
+    }
+
+    pub fn endpoint_addr(&self) -> EndpointAddr {
+        self.endpoint.addr()
+    }
+
+    /// Builds an `iroh::EndpointAddr` from a `DeviceId` and direct IP socket addresses.
+    pub fn peer_endpoint_addr(
+        peer_id: &DeviceId,
+        addrs: &[SocketAddr],
+    ) -> Result<EndpointAddr, TransportError> {
+        let pub_key = PublicKey::from_bytes(peer_id.as_bytes())
+            .map_err(|_| TransportError::InvalidEndpointKey)?;
+        Ok(EndpointAddr::from_parts(
+            pub_key,
+            addrs.iter().copied().map(TransportAddr::Ip),
+        ))
+    }
+
+    /// Connects to a paired peer over direct IP addresses using ALPN `quicshare/1`.
+    pub async fn connect(
+        &self,
+        peer_id: &DeviceId,
+        addrs: &[SocketAddr],
+    ) -> Result<Connection, TransportError> {
+        if addrs.is_empty() {
+            return Err(TransportError::NoAddresses);
+        }
+        let addr = Self::peer_endpoint_addr(peer_id, addrs)?;
+        self.endpoint
+            .connect(addr, QUICSHARE_ALPN)
+            .await
+            .map_err(|err| TransportError::Connect(err.to_string()))
+    }
+
+    /// Waits for the next incoming connection accepted by the handshake allowlist hook.
+    /// Handshake rejections (including unpaired peers) are logged and skipped internally.
+    pub async fn accept_connection(&self) -> Result<Option<Connection>, TransportError> {
+        loop {
+            let Some(incoming) = self.endpoint.accept().await else {
+                return Ok(None);
+            };
+            match incoming.await {
+                Ok(conn) => return Ok(Some(conn)),
+                Err(err) => {
+                    tracing::debug!(error = %err, "incoming connection failed or was rejected");
+                }
+            }
+        }
+    }
+
+    /// Closes the endpoint gracefully.
+    pub async fn close(&self) {
+        self.endpoint.close().await;
+    }
+}

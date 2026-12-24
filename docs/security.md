@@ -34,6 +34,9 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `tracing` | `0.1.45` | `MIT` | Structured logging (sizes, counts, error kinds, short device IDs only). |
 | `tempfile` | `3.27.0` | `MIT OR Apache-2.0` | Atomic temp-file persistence and isolated unit/integration tests. |
 | `keyring` | `3.6.3` | `MIT OR Apache-2.0` | Desktop-only target-conditional features (`windows-native`, `apple-native`, `linux-native`). **Platform notes:** see below. |
+| `iroh` | `1.7.0` | `MIT OR Apache-2.0` | QUIC/P2P transport (`default-features = false`, `tls-ring-ml-kem`). Public n0 relays and DNS/Pkarr discovery disabled via `Endpoint::builder(presets::Minimal)`; paired-peer allowlist enforced in `EndpointHooks`. **Note:** pulls in `ring` (audited C/assembly crypto) transitively. |
+| `mdns-sd` | `0.23.1` | `Apache-2.0 OR MIT` | Event-driven LAN mDNS discovery (`async` feature via `flume`). Only an opaque domain-separated BLAKE3 device ID hash is advertised in TXT records (no device name or raw key). |
+| `tokio` | `1.55.0` | `MIT` | Async runtime (`rt-multi-thread`, `macros`, `sync`, `time`, `net`). Includes fixes for `RUSTSEC-2026-0384` (fixed in `1.54.1`) and `RUSTSEC-2025-0023` (fixed in `1.44.2`). |
 
 ### Known Key-Storage Caveats
 

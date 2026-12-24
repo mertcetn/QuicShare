@@ -90,6 +90,50 @@ pub enum PairingError {
     Store(#[from] StoreError),
 }
 
+/// Errors produced by LAN mDNS discovery.
+#[derive(Debug, Error)]
+pub enum DiscoveryError {
+    #[error("mDNS error: {0}")]
+    Mdns(String),
+
+    #[error("invalid mDNS service info: {0}")]
+    InvalidServiceInfo(String),
+
+    #[error("discovery event channel closed")]
+    ChannelClosed,
+
+    #[error("store error during discovery: {0}")]
+    Store(#[from] StoreError),
+}
+
+/// Errors produced by the authenticated `iroh` QUIC transport layer.
+#[derive(Debug, Error)]
+pub enum TransportError {
+    #[error("invalid endpoint public key")]
+    InvalidEndpointKey,
+
+    #[error("failed to bind transport endpoint: {0}")]
+    Bind(String),
+
+    #[error("failed to connect to peer: {0}")]
+    Connect(String),
+
+    #[error("peer is not paired")]
+    UnpairedPeer,
+
+    #[error("no peer socket addresses provided")]
+    NoAddresses,
+
+    #[error("transport endpoint is closed")]
+    EndpointClosed,
+
+    #[error("identity error in transport: {0}")]
+    Identity(#[from] IdentityError),
+
+    #[error("store error in transport: {0}")]
+    Store(#[from] StoreError),
+}
+
 /// Top-level error type aggregating all `quicshare-core` errors.
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -101,4 +145,10 @@ pub enum CoreError {
 
     #[error(transparent)]
     Pairing(#[from] PairingError),
+
+    #[error(transparent)]
+    Discovery(#[from] DiscoveryError),
+
+    #[error(transparent)]
+    Transport(#[from] TransportError),
 }
