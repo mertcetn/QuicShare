@@ -38,6 +38,8 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `mdns-sd` | `0.23.1` | `Apache-2.0 OR MIT` | Event-driven LAN mDNS discovery (`async` feature via `flume`). Only an opaque domain-separated BLAKE3 device ID hash is advertised in TXT records (no device name or raw key). |
 | `tokio` | `1.55.0` | `MIT` | Async runtime (`fs`, `io-util`, `macros`, `net`, `rt-multi-thread`, `sync`, `time`). Includes fixes for `RUSTSEC-2026-0384` (fixed in `1.54.1`) and `RUSTSEC-2025-0023` (fixed in `1.44.2`). |
 | `proptest` | `1.12.0` | `MIT OR Apache-2.0` | Dev-dependency only for property-based framing and parser safety tests. Not linked into production binaries. |
+| `clap` | `4.6.10` | `MIT OR Apache-2.0` | CLI argument parsing (`derive`, `env`) in `quicshare-cli`. No active RustSec advisories found on 2026-12-25. |
+| `tracing-subscriber` | `0.3.24` | `MIT` | CLI structured log formatting to stderr (`env-filter`). Includes fix for `RUSTSEC-2025-0055` (ANSI escape injection fixed in `0.3.20`). |
 
 ### Known Key-Storage Caveats
 

@@ -17,6 +17,7 @@ repository = "https://github.com/mertcetn/QuicShare"
 blake3 = "1.8.9"
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 ciborium = "0.2.2"
+clap = { version = "4.6.10", features = ["derive", "env"] }
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
@@ -28,8 +29,9 @@ spake2 = "0.4.0"
 subtle = "2.6.1"
 tempfile = "3.27.0"
 thiserror = "2.0.24"
-tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
 tracing = "0.1.45"
+tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
 zeroize = { version = "1.9.2", features = ["derive"] }
 
 [workspace.lints.rust]

@@ -1,4 +1,5 @@
 use std::fmt;
+use std::net::SocketAddr;
 use std::sync::mpsc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -7,6 +8,8 @@ use chacha20poly1305::{ChaCha20Poly1305, Nonce};
 use serde::{Deserialize, Serialize};
 use spake2::{Ed25519Group, Identity, Password, Spake2};
 use subtle::ConstantTimeEq;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
 use zeroize::Zeroizing;
 
 use crate::error::PairingError;
@@ -264,6 +267,12 @@ impl PairingOffer {
 
     pub fn is_expired_at(&self, now: Instant) -> bool {
         now.saturating_duration_since(self.created_at) >= self.config.code_ttl
+    }
+
+    pub fn remaining_ttl_at(&self, now: Instant) -> Duration {
+        self.config
+            .code_ttl
+            .saturating_sub(now.saturating_duration_since(self.created_at))
     }
 
     /// Starts one SPAKE2 attempt as Side A and returns `(state, InitiatorHello bytes)`.
@@ -722,9 +731,192 @@ fn unix_timestamp_now() -> u64 {
         .unwrap_or(0)
 }
 
+const PAIRING_IO_TIMEOUT: Duration = Duration::from_secs(10);
+
+async fn write_pairing_frame(
+    stream: &mut TcpStream,
+    payload: &[u8],
+    max_bytes: usize,
+) -> Result<(), PairingError> {
+    if payload.len() > max_bytes {
+        return Err(PairingError::MessageTooLarge { max_bytes });
+    }
+    let len =
+        u32::try_from(payload.len()).map_err(|_| PairingError::MessageTooLarge { max_bytes })?;
+    tokio::time::timeout(PAIRING_IO_TIMEOUT, async {
+        stream
+            .write_all(&len.to_be_bytes())
+            .await
+            .map_err(|_| PairingError::ChannelClosed)?;
+        stream
+            .write_all(payload)
+            .await
+            .map_err(|_| PairingError::ChannelClosed)?;
+        stream
+            .flush()
+            .await
+            .map_err(|_| PairingError::ChannelClosed)
+    })
+    .await
+    .map_err(|_| PairingError::ChannelClosed)?
+}
+
+async fn read_pairing_frame(
+    stream: &mut TcpStream,
+    max_bytes: usize,
+) -> Result<Vec<u8>, PairingError> {
+    tokio::time::timeout(PAIRING_IO_TIMEOUT, async {
+        let mut len_buf = [0u8; 4];
+        stream
+            .read_exact(&mut len_buf)
+            .await
+            .map_err(|_| PairingError::ChannelClosed)?;
+        let declared_len = u32::from_be_bytes(len_buf) as usize;
+        if declared_len == 0 {
+            return Err(PairingError::InvalidMessage);
+        }
+        if declared_len > max_bytes {
+            return Err(PairingError::MessageTooLarge { max_bytes });
+        }
+        let mut buf = vec![0u8; declared_len];
+        stream
+            .read_exact(&mut buf)
+            .await
+            .map_err(|_| PairingError::ChannelClosed)?;
+        Ok(buf)
+    })
+    .await
+    .map_err(|_| PairingError::ChannelClosed)?
+}
+
+/// Temporary TCP listener hosting a single-use `PairingOffer` outside the paired-only QUIC endpoint.
+pub struct PairingOfferServer {
+    listener: TcpListener,
+    offer: PairingOffer,
+}
+
+impl PairingOfferServer {
+    /// Binds a temporary pairing listener and generates a fresh short pairing code.
+    pub async fn bind(
+        bind_addr: SocketAddr,
+        local_name: impl AsRef<str>,
+        config: PairingConfig,
+    ) -> Result<Self, PairingError> {
+        let offer = PairingOffer::new(local_name, config)?;
+        let listener = TcpListener::bind(bind_addr)
+            .await
+            .map_err(|_| PairingError::ChannelClosed)?;
+        Ok(Self { listener, offer })
+    }
+
+    pub fn local_addr(&self) -> Result<SocketAddr, PairingError> {
+        self.listener
+            .local_addr()
+            .map_err(|_| PairingError::ChannelClosed)
+    }
+
+    pub fn display_code(&self) -> Result<String, PairingError> {
+        self.offer.display_code()
+    }
+
+    /// Accepts incoming pairing attempts until one succeeds, the code expires,
+    /// or the maximum attempt limit is exhausted.
+    pub async fn accept_until_paired(
+        mut self,
+        identity: &DeviceIdentity,
+        store: &impl PairedDeviceStore,
+    ) -> Result<PairedDevice, PairingError> {
+        let max_bytes = self.offer.config.max_message_bytes;
+        let max_attempts = self.offer.config.max_attempts;
+
+        loop {
+            let remaining = self.offer.remaining_ttl_at(Instant::now());
+            if remaining.is_zero() {
+                return Err(PairingError::CodeExpired);
+            }
+
+            let accept_res = tokio::time::timeout(remaining, self.listener.accept()).await;
+            let (mut stream, peer_addr) = match accept_res {
+                Ok(Ok(pair)) => pair,
+                Ok(Err(_)) => return Err(PairingError::ChannelClosed),
+                Err(_) => return Err(PairingError::CodeExpired),
+            };
+
+            let (pending, hello_wire) = self.offer.begin_attempt()?;
+            if write_pairing_frame(&mut stream, &hello_wire, max_bytes)
+                .await
+                .is_err()
+            {
+                if self.offer.attempts_remaining() == 0 {
+                    return Err(PairingError::TooManyAttempts { max_attempts });
+                }
+                continue;
+            }
+
+            let resp_wire = match read_pairing_frame(&mut stream, max_bytes).await {
+                Ok(buf) => buf,
+                Err(_) => {
+                    if self.offer.attempts_remaining() == 0 {
+                        return Err(PairingError::TooManyAttempts { max_attempts });
+                    }
+                    continue;
+                }
+            };
+
+            match self
+                .offer
+                .complete_attempt(pending, &resp_wire, identity, store)
+            {
+                Ok((paired, finish_wire)) => {
+                    write_pairing_frame(&mut stream, &finish_wire, max_bytes).await?;
+                    return Ok(paired);
+                }
+                Err(PairingError::AuthenticationFailed)
+                | Err(PairingError::InvalidMessage)
+                | Err(PairingError::MessageTooLarge { .. }) => {
+                    tracing::warn!(
+                        %peer_addr,
+                        remaining = self.offer.attempts_remaining(),
+                        "rejected failed pairing attempt"
+                    );
+                    if self.offer.attempts_remaining() == 0 {
+                        return Err(PairingError::TooManyAttempts { max_attempts });
+                    }
+                }
+                Err(err) => return Err(err),
+            }
+        }
+    }
+}
+
+/// Joins a remote `PairingOfferServer` over TCP using the user-entered pairing code.
+pub async fn join_over_tcp(
+    addr: SocketAddr,
+    code: PairingCode,
+    local_name: impl AsRef<str>,
+    config: PairingConfig,
+    identity: &DeviceIdentity,
+    store: &impl PairedDeviceStore,
+) -> Result<PairedDevice, PairingError> {
+    let mut stream = tokio::time::timeout(PAIRING_IO_TIMEOUT, TcpStream::connect(addr))
+        .await
+        .map_err(|_| PairingError::ChannelClosed)?
+        .map_err(|_| PairingError::ChannelClosed)?;
+
+    let max_bytes = config.max_message_bytes;
+    let hello_wire = read_pairing_frame(&mut stream, max_bytes).await?;
+    let (pending, resp_wire) =
+        PairingJoiner::start(code, local_name, config, identity, &hello_wire)?;
+    write_pairing_frame(&mut stream, &resp_wire, max_bytes).await?;
+
+    let finish_wire = read_pairing_frame(&mut stream, max_bytes).await?;
+    pending.finish(&finish_wire, store)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::MemoryPairedDeviceStore;
 
     #[test]
     fn pairing_code_format_parse_and_redaction() {
@@ -753,5 +945,47 @@ mod tests {
             decode_wire_message(&huge, DEFAULT_MAX_MESSAGE_BYTES),
             Err(PairingError::MessageTooLarge { .. })
         ));
+    }
+
+    #[tokio::test]
+    async fn tcp_pairing_retries_after_wrong_code_and_pairs() {
+        let id_a = DeviceIdentity::generate().expect("id a");
+        let id_b = DeviceIdentity::generate().expect("id b");
+        let store_a = MemoryPairedDeviceStore::new();
+        let store_b = MemoryPairedDeviceStore::new();
+        let config = PairingConfig::default();
+
+        let bind_addr: SocketAddr = "127.0.0.1:0".parse().expect("addr");
+        let server = PairingOfferServer::bind(bind_addr, "Alice", config)
+            .await
+            .expect("bind");
+        let server_addr = server.local_addr().expect("local addr");
+        let code_str = server.display_code().expect("code");
+        let correct = PairingCode::parse(&code_str).expect("parse correct");
+        let wrong_num = (code_str.replace('-', "").parse::<u32>().expect("num") + 1) % 1_000_000;
+        let wrong = PairingCode::parse(&format!("{wrong_num:06}")).expect("parse wrong");
+
+        let server_task =
+            tokio::spawn(async move { server.accept_until_paired(&id_a, &store_a).await });
+
+        let err = join_over_tcp(server_addr, wrong, "Bob", config, &id_b, &store_b)
+            .await
+            .expect_err("wrong code must fail");
+        assert!(matches!(
+            err,
+            PairingError::AuthenticationFailed | PairingError::ChannelClosed
+        ));
+
+        let paired_a = join_over_tcp(server_addr, correct, "Bob", config, &id_b, &store_b)
+            .await
+            .expect("correct code should pair");
+        let paired_b = server_task
+            .await
+            .expect("join server")
+            .expect("server paired");
+
+        assert_eq!(paired_a.device_name, "Alice");
+        assert_eq!(paired_b.device_name, "Bob");
+        assert!(store_b.contains(&paired_a.device_id).expect("contains a"));
     }
 }

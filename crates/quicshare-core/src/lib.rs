@@ -26,8 +26,8 @@ pub use identity::{
 };
 pub use pairing::{
     DEFAULT_CODE_TTL, DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_MESSAGE_BYTES, PairingCode, PairingConfig,
-    PairingJoiner, PairingOffer, PairingWireMessage, PendingJoiner, PendingOfferAttempt,
-    pair_in_process, pair_in_process_at,
+    PairingJoiner, PairingOffer, PairingOfferServer, PairingWireMessage, PendingJoiner,
+    PendingOfferAttempt, join_over_tcp, pair_in_process, pair_in_process_at,
 };
 pub use protocol::{
     ClipboardPayload, ControlMessage, DEFAULT_CHUNK_SIZE, DEFAULT_MAX_CONCURRENT_TRANSFERS,
