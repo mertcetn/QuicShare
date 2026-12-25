@@ -4,10 +4,10 @@ QuicShare is an open-source, cross-platform tool for fast file sharing and clipb
 
 ## Status
 
-**Phase 5 — Clipboard sync (`quicshare-core`, `quicshare-cli`).**
+**Phase 6 — Desktop app (`apps/desktop`, Tauri 2).**
 
-- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing (in-process and temporary TCP channel), privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (`RelayMode::Disabled`, handshake allowlist hook), event-driven connection manager with exponential backoff, streaming file transfer protocol (CBOR control messages, 256 KiB pipelined chunks, BLAKE3 verification, resume, cancellation, filename safety, atomic rename), `quicshare-cli` (`pair`, `devices`, `send`, `daemon`, `clipboard`, `remove`), and clipboard sync (text + PNG, `192 KiB` inline limit with file-transfer fallback, echo-loop prevention, persisted per-device toggles & global pause, Windows concealed-format exclusion).
-- Planned (not yet implemented): desktop UI (Phase 6), self-hosted server / Docker deployment (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
+- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing (in-process and temporary TCP channel), privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (`RelayMode::Disabled`, handshake allowlist hook), event-driven connection manager with exponential backoff, streaming file transfer protocol (CBOR control messages, 256 KiB pipelined chunks, BLAKE3 verification, resume, cancellation, filename safety, atomic rename, async offer approval), `quicshare-cli` (`pair`, `devices`, `send`, `daemon`, `clipboard`, `remove`), clipboard sync (text + PNG, `192 KiB` inline limit with file-transfer fallback, echo-loop prevention, persisted per-device toggles & global pause, Windows concealed-format exclusion), and the **Tauri 2 desktop app** (`quicshare-desktop`: system tray, always-on-top Drop Box, main window with Devices/Pair/Transfers/Settings, notifications, autostart, and lazy webview lifecycle with zero-npm static frontend).
+- Planned (not yet implemented): self-hosted server / Docker deployment (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
 
 See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision points.
 
@@ -22,7 +22,7 @@ QuicShare/
 │  ├─ quicshare-server/        # Self-hosted server binary (skeleton)
 │  └─ quicshare-ffi/           # Android FFI library crate (skeleton)
 ├─ apps/
-│  ├─ desktop/                 # Planned desktop app (Phase 6)
+│  ├─ desktop/                 # Tauri 2 desktop app (Rust backend + static frontend)
 │  ├─ android/                 # Planned Android app (Phase 8)
 │  └─ web/                     # Planned server web UI (Phase 9)
 ├─ docs/                       # Project documentation and ADRs

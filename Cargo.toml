@@ -5,6 +5,7 @@ members = [
     "crates/quicshare-cli",
     "crates/quicshare-server",
     "crates/quicshare-ffi",
+    "apps/desktop/src-tauri",
 ]
 
 [workspace.package]

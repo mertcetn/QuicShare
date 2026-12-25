@@ -2,11 +2,12 @@
 
 This document tracks the implemented architecture of QuicShare and is updated whenever components are added, changed, or removed.
 
-## Current State (Phase 3 — File Transfer Protocol in `quicshare-core`)
+## Current State (Phase 6 — Desktop App in Tauri 2)
 
 ```mermaid
 flowchart TD
-    cli["quicshare-cli (bin, Phase 4)"] --> core["quicshare-core (lib)"]
+    desktop["quicshare-desktop (Tauri 2, Phase 6)"] --> core["quicshare-core (lib)"]
+    cli["quicshare-cli (bin, Phase 4)"] --> core
     server["quicshare-server (bin, skeleton)"] --> core
     ffi["quicshare-ffi (lib, skeleton)"] --> core
 
@@ -54,16 +55,22 @@ flowchart TD
 - `crates/quicshare-core`:
   - `error` — Typed `thiserror` errors (`IdentityError`, `StoreError`, `PairingError`, `DiscoveryError`, `TransportError`, `TransferError`, `CoreError`) designed not to leak secrets.
   - `identity` — Ed25519 `DeviceId` and `DeviceIdentity` (`ed25519-dalek` with `zeroize`), `KeyStore` trait, `MemoryKeyStore`, atomic `FileKeyStore` (`0o600` on Unix), desktop `OsKeyringStore` (`keyring`), and `FallbackKeyStore`.
-  - `store` — `PairedDevice` metadata, device-name validation, `PairedDeviceStore` trait, `MemoryPairedDeviceStore`, and atomic versioned-CBOR `FilePairedDeviceStore`.
+  - `store` — `PairedDevice` metadata, device-name validation, `PairedDeviceStore` trait (including `set_clipboard_sync` and `set_auto_accept`), `MemoryPairedDeviceStore`, and atomic versioned-CBOR `FilePairedDeviceStore`.
   - `pairing` — Six-digit single-use `PairingCode` (rejection-sampled, `Zeroizing`, constant-time equality), `PairingConfig` (120s TTL, 5 max attempts, 4096-byte wire limit), CBOR wire messages (`ciborium`), `PairingOffer` (Side A), `PairingJoiner` (Side B), `pair_in_process` helper, and temporary TCP pairing channel helpers (`PairingOfferServer`, `join_over_tcp`).
   - `discovery` — Event-driven mDNS advertiser/browser (`mdns-sd`) for `_quicshare._udp.local.` advertising only an opaque BLAKE3 device ID hash (`v=1`, `id=<32-char hex>`), plus pure TXT/address validation and paired-peer hash resolution.
   - `transport` — Authenticated `iroh` QUIC endpoint (`QuicShareEndpoint`, ALPN `quicshare/1`) built from `Endpoint::builder(presets::Minimal)` (`RelayMode::Disabled`, no public lookup services), enforcing the paired-peer allowlist in `EndpointHooks` (`before_connect` and `after_handshake`).
   - `conn_manager` — Event-driven `ConnectionManager` connecting to discovered paired peers, tracking live connections, emitting `ConnectionEvent`s, and reconnecting on disconnect/failure with exponential backoff (`BackoffPolicy`).
   - `protocol` — Length-prefixed (`u32` big-endian) CBOR control messages and data-stream headers, `TransferId`, receiver-side offer limits, and strict cross-platform filename validation.
-  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver` with `receive_one` and `receive_from_offer`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
+  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver` with `receive_one`, `receive_from_offer`, and `receive_from_offer_async`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
   - `clipboard` — Platform-agnostic `ClipboardBackend` and `ClipboardEventSource` traits, redacted `ClipboardContent` (`text/plain;charset=utf-8` and `image/png`), pure-Rust PNG codec with dimension guards (`png 0.18.1`), concealed-format classifier, versioned-CBOR `FileClipboardSettingsStore`, `MockClipboard`, and desktop `arboard` / `clipboard-master` implementations (with isolated Windows concealed-format check).
   - `clipboard_sync` — `ClipboardSyncEngine` enforcing global pause and per-device toggles, loop prevention (origin `DeviceId` + sequence number + BLAKE3 content hash recorded before OS write), concealed-content skipping, and automatic file-transfer fallback for payloads exceeding `max_inline_bytes` (`192 KiB` default).
 - `crates/quicshare-cli` — Full CLI front end and two-process integration test harness (`pair`, `devices`, `send`, `daemon` with optional `--clipboard-sync`, `clipboard`, `remove`). See [cli.md](cli.md).
+- `apps/desktop` (`quicshare-desktop`) — Tauri 2 desktop application with a zero-npm static HTML/CSS/JS frontend (`frontendDist: "../frontend"`):
+  - `service` — Persistent Rust background service hosting `QuicShareEndpoint`, `MdnsDiscovery`, `ConnectionManager`, `TransferReceiver`, `ClipboardSyncEngine`, `DesktopClipboardWatcher`, pending incoming-offer approval via `tokio::sync::oneshot` + OS notifications, and SPAKE2 pairing server/joiner.
+  - `tray` — System tray icon (`tray-icon` + embedded PNG) with dynamic menu (open main window, toggle Drop Box, accept/reject pending offers, pause clipboard sync, paired devices, quit) and left-click Drop Box toggle.
+  - `windows` — Lazy webview lifecycle (`"windows": []` in `tauri.conf.json`). Both `"main"` and always-on-top `"dropbox"` webviews are created on demand with `WebviewWindowBuilder` and destroyed on close; `RunEvent::ExitRequested` prevents exit when `code.is_none()` so the background core remains active with zero webview processes.
+  - `settings` — Atomic JSON preferences store (`<data_dir>/desktop.json`) for device name, download directory, and last Drop Box target.
+  - `commands` — Tauri IPC commands wired to `DesktopService`, `tauri-plugin-dialog`, and `tauri-plugin-autostart`.
 - `crates/quicshare-server` — Binary skeleton printing its banner and `quicshare-core` version (planned self-hosted server in Phase 7).
 - `crates/quicshare-ffi` — Library skeleton exposing `core_version()` (planned UniFFI bindings in Phase 8).
 
@@ -74,7 +81,6 @@ flowchart TD
 
 ## Planned Directories (Not Yet Implemented)
 
-- `apps/desktop` — Desktop client (Phase 6; framework pending Decision D6, default Tauri 2).
 - `apps/android` — Kotlin/Jetpack Compose Android client using `quicshare-ffi` (Phase 8).
 - `apps/web` — Static web UI embedded in and served by `quicshare-server` (Phase 9).
 
@@ -90,5 +96,6 @@ Completed decisions are recorded in [docs/adr/](adr/README.md):
 - [ADR 0001](adr/0001-license-gpl-3.0.md) — `GPL-3.0-only` license (D5)
 - [ADR 0002](adr/0002-transport-iroh.md) — `iroh` transport foundation (D1)
 - [ADR 0003](adr/0003-wire-format-cbor.md) — CBOR / `ciborium` wire format (D2)
+- [ADR 0004](adr/0004-desktop-ui-tauri-2.md) — Tauri 2 desktop UI framework (D6)
 
-Open decision points (D3, D4, D6) remain in Section 9 of [PROJECT.md](PROJECT.md).
+Open decision points (D3, D4) remain in Section 9 of [PROJECT.md](PROJECT.md).

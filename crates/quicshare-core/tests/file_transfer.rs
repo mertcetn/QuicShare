@@ -504,3 +504,122 @@ async fn receiver_rejection_and_concurrency_limit_work() {
     .await
     .expect("test timed out");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn receive_from_offer_async_accepts_and_rejects_via_oneshot() {
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let src_path = dir.path().join("async.txt");
+        let dst_dir = dir.path().join("dst");
+        fs::write(&src_path, b"async offer payload").expect("write src");
+
+        let (id_a, id_b, ep_a, ep_b) = setup_paired_endpoints().await;
+        let b_addrs = ep_b.bound_sockets();
+        let limits = ProtocolLimits::default();
+        let receiver = Arc::new(TransferReceiver::new(
+            &dst_dir,
+            limits,
+            FileCollisionPolicy::Rename,
+        ));
+
+        let (accept_tx, accept_rx) = tokio::sync::oneshot::channel::<bool>();
+        let (reject_tx, reject_rx) = tokio::sync::oneshot::channel::<bool>();
+
+        let peer_a_id = id_a.device_id();
+        let recv_task = tokio::spawn({
+            let receiver = Arc::clone(&receiver);
+            async move {
+                let conn_b = ep_b
+                    .accept_connection()
+                    .await
+                    .expect("accept")
+                    .expect("conn");
+
+                // First offer: accepted via oneshot
+                let (ctrl_send, mut ctrl_recv) = conn_b.accept_bi().await.expect("bi 1");
+                let Some(ControlMessage::TransferOffer { transfer_id, files }) =
+                    read_control_message(&mut ctrl_recv, limits.max_control_message_bytes)
+                        .await
+                        .expect("read 1")
+                else {
+                    panic!("expected first offer");
+                };
+                let ok_summary = receiver
+                    .receive_from_offer_async(
+                        &conn_b,
+                        ctrl_send,
+                        ctrl_recv,
+                        peer_a_id,
+                        transfer_id,
+                        files,
+                        |_| async move { accept_rx.await.unwrap_or(false) },
+                        None,
+                        cancel_channel().1,
+                    )
+                    .await
+                    .expect("first transfer accepted");
+                assert_eq!(ok_summary.files.len(), 1);
+
+                // Second offer: rejected via oneshot
+                let (ctrl_send, mut ctrl_recv) = conn_b.accept_bi().await.expect("bi 2");
+                let Some(ControlMessage::TransferOffer { transfer_id, files }) =
+                    read_control_message(&mut ctrl_recv, limits.max_control_message_bytes)
+                        .await
+                        .expect("read 2")
+                else {
+                    panic!("expected second offer");
+                };
+                let rej_res = receiver
+                    .receive_from_offer_async(
+                        &conn_b,
+                        ctrl_send,
+                        ctrl_recv,
+                        peer_a_id,
+                        transfer_id,
+                        files,
+                        |_| async move { reject_rx.await.unwrap_or(false) },
+                        None,
+                        cancel_channel().1,
+                    )
+                    .await;
+                assert!(matches!(rej_res, Err(TransferError::Rejected { .. })));
+
+                let _ = conn_b.closed().await;
+                ep_b.close().await;
+            }
+        });
+
+        let conn_a = ep_a
+            .connect(&id_b.device_id(), &b_addrs)
+            .await
+            .expect("connect");
+
+        let _ = accept_tx.send(true);
+        let sent = send_files(
+            &conn_a,
+            std::slice::from_ref(&src_path),
+            limits,
+            None,
+            cancel_channel().1,
+        )
+        .await
+        .expect("send accepted");
+        assert_eq!(sent.files_sent, 1);
+
+        let _ = reject_tx.send(false);
+        let err = send_files(&conn_a, &[src_path], limits, None, cancel_channel().1)
+            .await
+            .expect_err("send rejected");
+        assert!(matches!(err, TransferError::Rejected { .. }));
+
+        conn_a.close(0u32.into(), b"done");
+        recv_task.await.expect("join recv");
+        ep_a.close().await;
+        assert_eq!(
+            fs::read(dst_dir.join("async.txt")).expect("read received"),
+            b"async offer payload"
+        );
+    })
+    .await
+    .expect("test timed out");
+}

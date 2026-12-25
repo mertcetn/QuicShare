@@ -72,6 +72,7 @@ pub trait PairedDeviceStore {
     fn list(&self) -> Result<Vec<PairedDevice>, StoreError>;
     fn remove(&self, device_id: &DeviceId) -> Result<bool, StoreError>;
     fn set_clipboard_sync(&self, device_id: &DeviceId, enabled: bool) -> Result<bool, StoreError>;
+    fn set_auto_accept(&self, device_id: &DeviceId, enabled: bool) -> Result<bool, StoreError>;
 
     fn contains(&self, device_id: &DeviceId) -> Result<bool, StoreError> {
         Ok(self.get(device_id)?.is_some())
@@ -117,6 +118,16 @@ impl PairedDeviceStore for MemoryPairedDeviceStore {
         let mut guard = self.devices.lock().map_err(|_| StoreError::LockPoisoned)?;
         if let Some(device) = guard.get_mut(device_id) {
             device.clipboard_sync = enabled;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
+
+    fn set_auto_accept(&self, device_id: &DeviceId, enabled: bool) -> Result<bool, StoreError> {
+        let mut guard = self.devices.lock().map_err(|_| StoreError::LockPoisoned)?;
+        if let Some(device) = guard.get_mut(device_id) {
+            device.auto_accept = enabled;
             Ok(true)
         } else {
             Ok(false)
@@ -285,6 +296,18 @@ impl PairedDeviceStore for FilePairedDeviceStore {
             Ok(false)
         }
     }
+
+    fn set_auto_accept(&self, device_id: &DeviceId, enabled: bool) -> Result<bool, StoreError> {
+        let _guard = self.lock.lock().map_err(|_| StoreError::LockPoisoned)?;
+        let mut map = self.load_map()?;
+        if let Some(device) = map.get_mut(device_id) {
+            device.auto_accept = enabled;
+            self.save_map(&map)?;
+            Ok(true)
+        } else {
+            Ok(false)
+        }
+    }
 }
 
 #[cfg(test)]
@@ -351,17 +374,20 @@ mod tests {
         assert!(!found.clipboard_sync);
 
         assert!(reloaded.set_clipboard_sync(&a, true).expect("enable sync"));
+        assert!(reloaded.set_auto_accept(&a, true).expect("enable auto"));
         let reloaded_again = FilePairedDeviceStore::new(&path);
+        let reloaded_a = reloaded_again.get(&a).expect("get").expect("present");
+        assert!(reloaded_a.clipboard_sync);
+        assert!(reloaded_a.auto_accept);
+        let missing = DeviceIdentity::generate().expect("gen").device_id();
         assert!(
-            reloaded_again
-                .get(&a)
-                .expect("get")
-                .expect("present")
-                .clipboard_sync
+            !reloaded_again
+                .set_clipboard_sync(&missing, true)
+                .expect("missing")
         );
         assert!(
             !reloaded_again
-                .set_clipboard_sync(&DeviceIdentity::generate().expect("gen").device_id(), true)
+                .set_auto_accept(&missing, true)
                 .expect("missing")
         );
 

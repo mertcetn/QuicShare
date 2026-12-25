@@ -9,6 +9,7 @@ Non-trivial architectural and project decisions are recorded here in numbered fi
 | [0001](0001-license-gpl-3.0.md) | Choose GPL-3.0-only license | Accepted |
 | [0002](0002-transport-iroh.md) | Choose `iroh` as the transport foundation | Accepted |
 | [0003](0003-wire-format-cbor.md) | Choose CBOR (`ciborium`) as the wire format | Accepted |
+| [0004](0004-desktop-ui-tauri-2.md) | Choose Tauri 2 for the desktop application | Accepted |
 
 ## Template
 

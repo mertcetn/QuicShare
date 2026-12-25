@@ -18,16 +18,31 @@ jobs:
           - os: ubuntu-latest
             target_label: linux-x86_64
             archive_ext: tar.gz
+            bundles: deb
           - os: windows-latest
             target_label: windows-x86_64
             archive_ext: zip
+            bundles: nsis,msi
           - os: macos-latest
             target_label: macos-arm64
             archive_ext: tar.gz
+            bundles: dmg
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+
+      - name: Install Linux Tauri dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libssl-dev \
+            libgtk-3-dev
 
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -35,10 +50,19 @@ jobs:
       - name: Cache Cargo artifacts
         uses: Swatinem/rust-cache@v2
 
-      - name: Build release binaries
-        run: cargo build --release --workspace --bins
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@v2
+        with:
+          tool: tauri-cli@2.13.1
 
-      - name: Package Unix binaries
+      - name: Build CLI and server release binaries
+        run: cargo build --release -p quicshare-cli -p quicshare-server
+
+      - name: Build desktop installer bundles
+        working-directory: apps/desktop/src-tauri
+        run: cargo tauri build --bundles ${{ matrix.bundles }}
+
+      - name: Package Unix binaries and desktop bundle
         if: runner.os != 'Windows'
         shell: bash
         run: |
@@ -47,14 +71,17 @@ jobs:
             -C target/release \
             quicshare-cli \
             quicshare-server
+          find target/release/bundle -type f \( -name '*.deb' -o -name '*.dmg' \) -exec cp {} dist/ \;
 
-      - name: Package Windows binaries
+      - name: Package Windows binaries and desktop installers
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path target/release/quicshare-cli.exe, target/release/quicshare-server.exe `
             -DestinationPath "dist/quicshare-${{ matrix.target_label }}.zip" -Force
+          Get-ChildItem -Path target/release/bundle -Recurse -File -Include *.exe,*.msi |
+            ForEach-Object { Copy-Item $_.FullName -Destination dist/ }
 
       - name: Upload packaged artifacts
         uses: actions/upload-artifact@v4

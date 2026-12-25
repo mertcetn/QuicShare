@@ -452,6 +452,41 @@ impl TransferReceiver {
     pub async fn receive_from_offer<F>(
         &self,
         conn: &Connection,
+        ctrl_send: SendStream,
+        ctrl_recv: RecvStream,
+        peer_id: DeviceId,
+        transfer_id: TransferId,
+        files: Vec<FileMetadata>,
+        accept_fn: F,
+        progress_tx: Option<mpsc::Sender<TransferProgressEvent>>,
+        cancel_rx: watch::Receiver<bool>,
+    ) -> Result<TransferSummary, TransferError>
+    where
+        F: FnOnce(&TransferOfferInfo) -> bool,
+    {
+        self.receive_from_offer_async(
+            conn,
+            ctrl_send,
+            ctrl_recv,
+            peer_id,
+            transfer_id,
+            files,
+            move |info| {
+                let accepted = accept_fn(info);
+                async move { accepted }
+            },
+            progress_tx,
+            cancel_rx,
+        )
+        .await
+    }
+
+    /// Handles an incoming transfer offer whose initial `TransferOffer` frame has already been
+    /// read, allowing the confirmation callback to await an async decision (e.g. UI or tray prompt).
+    #[allow(clippy::too_many_arguments)]
+    pub async fn receive_from_offer_async<F, Fut>(
+        &self,
+        conn: &Connection,
         mut ctrl_send: SendStream,
         _ctrl_recv: RecvStream,
         peer_id: DeviceId,
@@ -462,7 +497,8 @@ impl TransferReceiver {
         mut cancel_rx: watch::Receiver<bool>,
     ) -> Result<TransferSummary, TransferError>
     where
-        F: FnOnce(&TransferOfferInfo) -> bool,
+        F: FnOnce(&TransferOfferInfo) -> Fut,
+        Fut: std::future::Future<Output = bool>,
     {
         let _permit = match self.concurrency.clone().try_acquire_owned() {
             Ok(permit) => permit,
@@ -510,7 +546,7 @@ impl TransferReceiver {
             peer_id,
             files: files.clone(),
         };
-        if !accept_fn(&offer_info) {
+        if !accept_fn(&offer_info).await {
             let _ = write_control_message(
                 &mut ctrl_send,
                 &ControlMessage::OfferResponse {

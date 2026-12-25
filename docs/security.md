@@ -8,7 +8,7 @@
 - **Peer authentication:** After pairing, each device stores the peer's Ed25519 public key (`DeviceId`). All subsequent connections will be authenticated against pinned keys (Phase 2). No trust-on-first-use without the pairing code.
 - **Secrets handling:** Constant-time comparisons (`subtle`) are used for secret equality; `zeroize` / `Zeroizing` clears key material, pairing codes, and plaintext proof buffers on drop. Custom `Debug` implementations redact `DeviceIdentity`, `PairingCode`, and `PairingOffer`. Never log secrets, keys, or clipboard contents.
 - **Key storage:** `OsKeyringStore` uses the OS credential store on desktop targets (`windows-native`, `apple-native`, `linux-native`); `FileKeyStore` provides atomic writes with `0o600` permissions on Unix (and `0o700` on newly created parent directories).
-- **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Planned.)
+- **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Implemented in `quicshare-cli` prompt and `quicshare-desktop` UI/tray/notification approval flow via `receive_from_offer_async`.)
 - **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. `ClipboardContent`'s `Debug` implementation redacts payloads, and logs contain only sizes, MIME types, sequence numbers, and short device IDs. (Implemented in Phase 5; see platform caveat below.)
 - **End-to-end encryption for server paths:** The optional self-hosted server (`iroh-relay` / storage) must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps. (Planned.)
 - **Input hardening:** Enforce strict byte-length limits before CBOR deserialization (256 KiB control frames, 256-byte data headers, 4096-byte pairing frames), validate device names (non-empty, max 128 chars, no control characters), strictly validate filenames (reject traversal, separators, Windows reserved names, control chars, trailing dots/spaces, >255 bytes), enforce offer and concurrency limits, verify full-file BLAKE3 hashes before atomic rename, and fuzz all network-facing parsers (Phase 11).
@@ -44,6 +44,12 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `arboard` | `3.7.0` | `MIT OR Apache-2.0` | Desktop-only clipboard read/write (`wayland-data-control` enabled on Linux; pure-Rust `x11rb` + `wl-clipboard-rs`). No active RustSec advisories found on 2026-12-25. |
 | `clipboard-master` | `4.1.0` | `MIT` | Desktop-only event-driven clipboard change notifications. No active RustSec advisories found on 2026-12-25. |
 | `windows-sys` | `0.61.2` | `MIT OR Apache-2.0` | Windows-only `Win32_System_DataExchange` feature for concealed clipboard format checks (`RegisterClipboardFormatW`, `IsClipboardFormatAvailable`). Already present transitively. |
+| `tauri` | `2.13.1` | `Apache-2.0 OR MIT` | Desktop app framework (`tray-icon`, `image-png`). Assessed **2026-12-25**. Includes fix for custom-URI-scheme origin bypass (`CVE-2026-42184` / `GHSA-7gmj-67g7-phm9`, fixed in `2.10.3+`). Strict CSP (`script-src 'self'; style-src 'self'`) omits `data:`/`blob:` from `script-src` to avoid `CVE-2026-95626`. Static zero-npm frontend eliminates Node/npm supply-chain risk. |
+| `tauri-build` | `2.8.1` | `Apache-2.0 OR MIT` | Build-time codegen for `quicshare-desktop`. Assessed **2026-12-25**. |
+| `tauri-plugin-notification` | `2.8.1` | `Apache-2.0 OR MIT` | Native OS notifications for incoming offers, completed transfers, and pairing events. Assessed **2026-12-25**. |
+| `tauri-plugin-autostart` | `2.7.0` | `Apache-2.0 OR MIT` | Optional launch-at-login registration (`--background` tray mode). Assessed **2026-12-25**. |
+| `tauri-plugin-dialog` | `2.9.0` | `Apache-2.0 OR MIT` | Native OS file and download-directory pickers (`rfd`). Assessed **2026-12-25**. |
+| `serde_json` | `1.x` | `MIT OR Apache-2.0` | Desktop preferences persistence (`desktop.json`, strict 64 KiB cap) and Tauri IPC payloads. Assessed **2026-12-25**. |
 
 ### Isolated `unsafe` Usage
 
