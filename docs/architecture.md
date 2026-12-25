@@ -70,6 +70,12 @@ flowchart TD
 - `apps/android` — Kotlin/Jetpack Compose Android client using `quicshare-ffi` (Phase 8).
 - `apps/web` — Static web UI embedded in and served by `quicshare-server` (Phase 9).
 
+## Planned Server Deployment (Phase 7 — Not Yet Implemented)
+
+- **Docker and `docker compose`:** `quicshare-server` will ship with a multi-stage `Dockerfile` producing a minimal runtime container image configured via environment variables or a config file, storing its SQLite metadata database and client-side-encrypted blobs under a persistent `/data` volume.
+- **Relay topology:** A companion `docker-compose.yml` will run `quicshare-server` alongside the official `iroh-relay` container (or optionally embed `iroh-relay` in a single container for constrained free-tier hosts), exposing both TCP (`80`/`443`) and UDP relay/STUN ports (e.g., `3478/udp`).
+- **Native binary option:** The standalone compiled binary remains supported without Docker (e.g., under `systemd`), while local Cargo builds and tests remain the primary workflow for development and CI.
+
 ## Architectural Decisions
 
 Completed decisions are recorded in [docs/adr/](adr/README.md):
