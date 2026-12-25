@@ -1,22 +1,25 @@
+use std::collections::HashMap;
 use std::io::{self, BufRead, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
 use clap::{Parser, Subcommand, ValueEnum};
 use quicshare_core::{
-    DeviceId, DeviceIdentity, DiscoveryEvent, FallbackKeyStore, FileCollisionPolicy, FileKeyStore,
-    FilePairedDeviceStore, MdnsDiscovery, PairedDevice, PairedDeviceStore, PairingCode,
-    PairingConfig, PairingOfferServer, ProtocolLimits, QuicShareEndpoint, TransferOfferInfo,
-    TransferReceiver, TransportConfig, cancel_channel, device_id_from_endpoint_id, device_id_hash,
-    join_over_tcp, send_files, validate_device_name,
+    ClipboardEventSource, ClipboardSettingsStore, ClipboardSyncEngine, Connection, ControlMessage,
+    DeviceId, DeviceIdentity, DiscoveryEvent, FallbackKeyStore, FileClipboardSettingsStore,
+    FileCollisionPolicy, FileKeyStore, FilePairedDeviceStore, MdnsDiscovery, PairedDevice,
+    PairedDeviceStore, PairingCode, PairingConfig, PairingOfferServer, ProtocolLimits,
+    QuicShareEndpoint, TransferOfferInfo, TransferReceiver, TransportConfig, cancel_channel,
+    device_id_from_endpoint_id, device_id_hash, join_over_tcp, read_control_message, send_files,
+    validate_device_name, write_control_message,
 };
 use tokio::sync::mpsc;
 use tracing_subscriber::EnvFilter;
 
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
-use quicshare_core::OsKeyringStore;
+use quicshare_core::{DesktopClipboard, DesktopClipboardWatcher, OsKeyringStore};
 
 const DEFAULT_PAIR_BIND: &str = "0.0.0.0:0";
 const DEFAULT_DAEMON_BIND: &str = "0.0.0.0:0";
@@ -29,7 +32,7 @@ const DEFAULT_DAEMON_BIND: &str = "0.0.0.0:0";
     about = "Fast, end-to-end encrypted LAN file sharing"
 )]
 struct Cli {
-    /// Directory storing device state (`devices.cbor` and fallback `identity.key`).
+    /// Directory storing device state (`devices.cbor`, `clipboard.cbor`, and fallback `identity.key`).
     #[arg(long, global = true, env = "QUICSHARE_DATA_DIR")]
     data_dir: Option<PathBuf>,
 
@@ -50,6 +53,24 @@ enum KeyStoreMode {
     Auto,
     File,
     Keyring,
+}
+
+#[derive(Debug, Subcommand)]
+enum ClipboardCommand {
+    /// Enable clipboard sync for a paired device.
+    Enable { device: String },
+
+    /// Disable clipboard sync for a paired device.
+    Disable { device: String },
+
+    /// Globally pause clipboard sync across all devices.
+    Pause,
+
+    /// Resume global clipboard sync.
+    Resume,
+
+    /// Show global pause state and per-device clipboard sync toggles.
+    Status,
 }
 
 #[derive(Debug, Subcommand)]
@@ -98,7 +119,7 @@ enum Command {
         discover_timeout: u64,
     },
 
-    /// Listen for incoming encrypted file transfers from paired devices.
+    /// Listen for incoming encrypted file transfers (and optional clipboard sync).
     Daemon {
         /// Directory where received files are saved (defaults to `<data-dir>/received`).
         #[arg(long)]
@@ -112,6 +133,10 @@ enum Command {
         #[arg(long, default_value_t = false)]
         auto_accept: bool,
 
+        /// Enable desktop clipboard sync for clipboard-enabled paired devices.
+        #[arg(long, default_value_t = false)]
+        clipboard_sync: bool,
+
         /// Disable mDNS LAN advertisement.
         #[arg(long, default_value_t = false)]
         no_mdns: bool,
@@ -119,6 +144,12 @@ enum Command {
         /// Optional custom mDNS port for isolated LAN testing.
         #[arg(long)]
         mdns_port: Option<u16>,
+    },
+
+    /// Configure global pause and per-device clipboard sync toggles.
+    Clipboard {
+        #[command(subcommand)]
+        action: ClipboardCommand,
     },
 
     /// Remove a paired device and unpin its public key.
@@ -463,6 +494,74 @@ fn run_remove(store: &FilePairedDeviceStore, query: &str) -> Result<(), String> 
     Ok(())
 }
 
+fn run_clipboard(
+    store: &FilePairedDeviceStore,
+    settings_store: &FileClipboardSettingsStore,
+    action: ClipboardCommand,
+) -> Result<(), String> {
+    match action {
+        ClipboardCommand::Enable { device } => {
+            let target = resolve_device_query(store, &device)?;
+            store
+                .set_clipboard_sync(&target.device_id, true)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "Enabled clipboard sync for \"{}\" ({})",
+                target.device_name,
+                target.device_id.short_id()
+            );
+        }
+        ClipboardCommand::Disable { device } => {
+            let target = resolve_device_query(store, &device)?;
+            store
+                .set_clipboard_sync(&target.device_id, false)
+                .map_err(|err| err.to_string())?;
+            println!(
+                "Disabled clipboard sync for \"{}\" ({})",
+                target.device_name,
+                target.device_id.short_id()
+            );
+        }
+        ClipboardCommand::Pause => {
+            let mut settings = settings_store.load().map_err(|err| err.to_string())?;
+            settings.global_paused = true;
+            settings_store
+                .save(&settings)
+                .map_err(|err| err.to_string())?;
+            println!("Global clipboard sync paused.");
+        }
+        ClipboardCommand::Resume => {
+            let mut settings = settings_store.load().map_err(|err| err.to_string())?;
+            settings.global_paused = false;
+            settings_store
+                .save(&settings)
+                .map_err(|err| err.to_string())?;
+            println!("Global clipboard sync resumed.");
+        }
+        ClipboardCommand::Status => {
+            let settings = settings_store.load().map_err(|err| err.to_string())?;
+            println!(
+                "global_paused={} max_inline_bytes={}",
+                settings.global_paused, settings.max_inline_bytes
+            );
+            let devices = store.list().map_err(|err| err.to_string())?;
+            if devices.is_empty() {
+                println!("No paired devices.");
+            } else {
+                for device in devices {
+                    println!(
+                        "{}\t{}\tclipboard_sync={}",
+                        device.device_name,
+                        device.device_id.short_id(),
+                        device.clipboard_sync
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 async fn run_send(
     identity: &DeviceIdentity,
     store: Arc<FilePairedDeviceStore>,
@@ -565,12 +664,15 @@ async fn run_send(
     Ok(())
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn run_daemon(
     identity: &DeviceIdentity,
     store: Arc<FilePairedDeviceStore>,
+    settings_store: Arc<FileClipboardSettingsStore>,
     out_dir: PathBuf,
     bind: SocketAddr,
     auto_accept: bool,
+    clipboard_sync: bool,
     no_mdns: bool,
     mdns_port: Option<u16>,
 ) -> Result<(), String> {
@@ -578,6 +680,7 @@ async fn run_daemon(
         .await
         .map_err(|err| err.to_string())?;
 
+    let limits = ProtocolLimits::default();
     let endpoint = Arc::new(
         QuicShareEndpoint::bind(
             identity,
@@ -621,9 +724,60 @@ async fn run_daemon(
         }
     };
 
+    let active_peers: Arc<RwLock<HashMap<DeviceId, Connection>>> =
+        Arc::new(RwLock::new(HashMap::new()));
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let clipboard_engine = if clipboard_sync {
+        Some(Arc::new(ClipboardSyncEngine::new(
+            identity.device_id(),
+            Arc::new(DesktopClipboard::new()),
+            Arc::clone(&store),
+            settings_store,
+            limits,
+        )))
+    } else {
+        let _ = settings_store;
+        None
+    };
+
+    #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+    let _clipboard_guard = if let Some(ref engine) = clipboard_engine {
+        let (tx, mut rx) = mpsc::channel::<()>(16);
+        match DesktopClipboardWatcher::new().start(tx) {
+            Ok(guard) => {
+                let watch_engine = Arc::clone(engine);
+                let watch_peers = Arc::clone(&active_peers);
+                tokio::spawn(async move {
+                    while rx.recv().await.is_some() {
+                        let peers: Vec<(DeviceId, Connection)> = watch_peers
+                            .read()
+                            .map(|map| map.iter().map(|(id, c)| (*id, c.clone())).collect())
+                            .unwrap_or_default();
+                        if let Err(err) = watch_engine.on_local_change(&peers).await {
+                            tracing::debug!(error = %err, "local clipboard sync skipped");
+                        }
+                    }
+                });
+                Some(guard)
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "clipboard watcher unavailable; continuing receive-only");
+                None
+            }
+        }
+    } else {
+        None
+    };
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+    {
+        let _ = (clipboard_sync, settings_store);
+    }
+
     let receiver = Arc::new(TransferReceiver::new(
         &out_dir,
-        ProtocolLimits::default(),
+        limits,
         FileCollisionPolicy::Rename,
     ));
     let (cancel_handle, cancel_rx) = cancel_channel();
@@ -646,63 +800,142 @@ async fn run_daemon(
                 let Ok(peer_id) = device_id_from_endpoint_id(conn.remote_id()) else {
                     continue;
                 };
+                if let Ok(mut map) = active_peers.write() {
+                    map.insert(peer_id, conn.clone());
+                }
 
                 let task_receiver = Arc::clone(&receiver);
                 let task_store = Arc::clone(&store);
+                let task_peers = Arc::clone(&active_peers);
                 let task_cancel = cancel_rx.clone();
+                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                let task_clipboard = clipboard_engine.clone();
 
                 tokio::spawn(async move {
                     loop {
-                        let peer_record = task_store.get(&peer_id).ok().flatten();
-                        let peer_name = peer_record
-                            .as_ref()
-                            .map(|d| d.device_name.clone())
-                            .unwrap_or_else(|| peer_id.short_id());
-                        let peer_auto_accept = auto_accept
-                            || peer_record.as_ref().is_some_and(|d| d.auto_accept);
+                        let (mut ctrl_send, mut ctrl_recv) = match conn.accept_bi().await {
+                            Ok(streams) => streams,
+                            Err(_) => break,
+                        };
+                        let first_msg = match read_control_message(
+                            &mut ctrl_recv,
+                            limits.max_control_message_bytes,
+                        )
+                        .await
+                        {
+                            Ok(Some(msg)) => msg,
+                            Ok(None) | Err(_) => break,
+                        };
 
-                        let res = task_receiver
-                            .receive_one(
-                                &conn,
-                                peer_id,
-                                |info| {
-                                    if peer_auto_accept {
-                                        true
-                                    } else {
-                                        confirm_incoming_offer(info, &peer_name)
+                        match first_msg {
+                            ControlMessage::TransferOffer { transfer_id, files } => {
+                                let peer_record = task_store.get(&peer_id).ok().flatten();
+                                let peer_name = peer_record
+                                    .as_ref()
+                                    .map(|d| d.device_name.clone())
+                                    .unwrap_or_else(|| peer_id.short_id());
+                                let peer_auto_accept = auto_accept
+                                    || peer_record.as_ref().is_some_and(|d| d.auto_accept);
+
+                                let res = task_receiver
+                                    .receive_from_offer(
+                                        &conn,
+                                        ctrl_send,
+                                        ctrl_recv,
+                                        peer_id,
+                                        transfer_id,
+                                        files,
+                                        |info| {
+                                            if peer_auto_accept {
+                                                true
+                                            } else {
+                                                confirm_incoming_offer(info, &peer_name)
+                                            }
+                                        },
+                                        None,
+                                        task_cancel.clone(),
+                                    )
+                                    .await;
+
+                                match res {
+                                    Ok(summary) => {
+                                        for file in summary.files {
+                                            println!(
+                                                "RECEIVED {} -> {} ({} bytes, blake3={})",
+                                                file.name,
+                                                file.path.display(),
+                                                file.size,
+                                                short_hash_hex(&file.blake3_hash)
+                                            );
+                                        }
+                                        let _ = io::stdout().flush();
                                     }
-                                },
-                                None,
-                                task_cancel.clone(),
-                            )
-                            .await;
-
-                        match res {
-                            Ok(summary) => {
-                                for file in summary.files {
-                                    println!(
-                                        "RECEIVED {} -> {} ({} bytes, blake3={})",
-                                        file.name,
-                                        file.path.display(),
-                                        file.size,
-                                        short_hash_hex(&file.blake3_hash)
-                                    );
+                                    Err(quicshare_core::TransferError::StreamClosed)
+                                    | Err(quicshare_core::TransferError::StreamIo(_))
+                                    | Err(quicshare_core::TransferError::Cancelled) => break,
+                                    Err(err) => {
+                                        tracing::warn!(
+                                            peer = %peer_id.short_id(),
+                                            error = %err,
+                                            "incoming transfer failed"
+                                        );
+                                    }
                                 }
-                                let _ = io::stdout().flush();
                             }
-                            Err(quicshare_core::TransferError::StreamClosed)
-                            | Err(quicshare_core::TransferError::StreamIo(_))
-                            | Err(quicshare_core::TransferError::Cancelled) => {
-                                break;
+                            ControlMessage::ClipboardUpdate {
+                                seq,
+                                origin_device_id,
+                                mime,
+                                payload,
+                            } => {
+                                #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+                                if let Some(ref engine) = task_clipboard {
+                                    match engine.handle_incoming_update(
+                                        peer_id,
+                                        seq,
+                                        origin_device_id,
+                                        &mime,
+                                        payload,
+                                    ) {
+                                        Ok(true) => tracing::debug!(
+                                            peer = %peer_id.short_id(),
+                                            seq,
+                                            "applied remote clipboard update"
+                                        ),
+                                        Ok(false) => {}
+                                        Err(err) => tracing::warn!(
+                                            peer = %peer_id.short_id(),
+                                            error = %err,
+                                            "rejected remote clipboard update"
+                                        ),
+                                    }
+                                }
+                                #[cfg(not(any(target_os = "windows", target_os = "macos", target_os = "linux")))]
+                                {
+                                    let _ = (seq, origin_device_id, mime, payload);
+                                }
                             }
-                            Err(err) => {
-                                tracing::warn!(
-                                    peer = %peer_id.short_id(),
-                                    error = %err,
-                                    "incoming transfer failed"
-                                );
+                            ControlMessage::Ping => {
+                                let _ = write_control_message(
+                                    &mut ctrl_send,
+                                    &ControlMessage::Pong,
+                                    limits.max_control_message_bytes,
+                                )
+                                .await;
+                                let _ = ctrl_send.finish();
+                            }
+                            _ => {
+                                tracing::debug!(peer = %peer_id.short_id(), "ignoring unexpected control message");
                             }
                         }
+                    }
+
+                    if let Ok(mut map) = task_peers.write()
+                        && map
+                            .get(&peer_id)
+                            .is_some_and(|c| c.stable_id() == conn.stable_id())
+                    {
+                        map.remove(&peer_id);
                     }
                 });
             }
@@ -728,10 +961,14 @@ async fn run() -> Result<(), String> {
     };
     let device_name = resolve_device_name(cli.name)?;
     let store = Arc::new(FilePairedDeviceStore::new(data_dir.join("devices.cbor")));
+    let settings_store = Arc::new(FileClipboardSettingsStore::new(
+        data_dir.join("clipboard.cbor"),
+    ));
 
     match cli.command {
         Command::Devices => run_devices(&store),
         Command::Remove { device } => run_remove(&store, &device),
+        Command::Clipboard { action } => run_clipboard(&store, &settings_store, action),
         Command::Pair {
             join,
             code,
@@ -764,12 +1001,24 @@ async fn run() -> Result<(), String> {
             out_dir,
             bind,
             auto_accept,
+            clipboard_sync,
             no_mdns,
             mdns_port,
         } => {
             let identity = load_identity(&data_dir, explicit_data_dir, cli.key_store)?;
             let out = out_dir.unwrap_or_else(|| data_dir.join("received"));
-            run_daemon(&identity, store, out, bind, auto_accept, no_mdns, mdns_port).await
+            run_daemon(
+                &identity,
+                store,
+                settings_store,
+                out,
+                bind,
+                auto_accept,
+                clipboard_sync,
+                no_mdns,
+                mdns_port,
+            )
+            .await
         }
     }
 }
@@ -811,7 +1060,20 @@ mod tests {
             .is_ok()
         );
         assert!(Cli::try_parse_from(["quicshare-cli", "send", "Laptop", "a.txt", "b.txt"]).is_ok());
-        assert!(Cli::try_parse_from(["quicshare-cli", "daemon", "--auto-accept"]).is_ok());
+        assert!(
+            Cli::try_parse_from([
+                "quicshare-cli",
+                "daemon",
+                "--auto-accept",
+                "--clipboard-sync"
+            ])
+            .is_ok()
+        );
+        assert!(Cli::try_parse_from(["quicshare-cli", "clipboard", "enable", "Laptop"]).is_ok());
+        assert!(Cli::try_parse_from(["quicshare-cli", "clipboard", "disable", "Laptop"]).is_ok());
+        assert!(Cli::try_parse_from(["quicshare-cli", "clipboard", "pause"]).is_ok());
+        assert!(Cli::try_parse_from(["quicshare-cli", "clipboard", "resume"]).is_ok());
+        assert!(Cli::try_parse_from(["quicshare-cli", "clipboard", "status"]).is_ok());
         assert!(Cli::try_parse_from(["quicshare-cli", "remove", "Laptop"]).is_ok());
     }
 

@@ -199,6 +199,43 @@ pub enum TransferError {
     RandomGeneration,
 }
 
+/// Errors produced by clipboard access, PNG encoding/decoding, or clipboard sync.
+#[derive(Debug, Error)]
+pub enum ClipboardError {
+    #[error("clipboard unavailable: {0}")]
+    Unavailable(String),
+
+    #[error("unsupported clipboard content")]
+    UnsupportedContent,
+
+    #[error("clipboard image codec error: {0}")]
+    ImageCodec(String),
+
+    #[error("clipboard payload of {size} bytes exceeds maximum of {max} bytes")]
+    PayloadTooLarge { size: usize, max: usize },
+
+    #[error("invalid clipboard MIME type: {0}")]
+    InvalidMime(String),
+
+    #[error("clipboard watcher error: {0}")]
+    Watcher(String),
+
+    #[error("clipboard settings I/O error: {0}")]
+    Io(#[from] std::io::Error),
+
+    #[error("clipboard settings serialization failed: {0}")]
+    Serialization(String),
+
+    #[error("clipboard state lock poisoned")]
+    LockPoisoned,
+
+    #[error("store error during clipboard sync: {0}")]
+    Store(#[from] StoreError),
+
+    #[error("transfer error during clipboard sync: {0}")]
+    Transfer(#[from] TransferError),
+}
+
 /// Top-level error type aggregating all `quicshare-core` errors.
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -219,4 +256,7 @@ pub enum CoreError {
 
     #[error(transparent)]
     Transfer(#[from] TransferError),
+
+    #[error(transparent)]
+    Clipboard(#[from] ClipboardError),
 }

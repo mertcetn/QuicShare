@@ -1,6 +1,6 @@
 # Protocol Specification
 
-> **Status:** Pairing (Phase 1), LAN discovery / authenticated transport (Phase 2), and file transfer protocol (Phase 3) are implemented in `quicshare-core`. Clipboard sync (Phase 5) and relay fallback (Phase 7) remain **draft / not yet implemented**.
+> **Status:** Pairing (Phase 1), LAN discovery / authenticated transport (Phase 2), file transfer protocol (Phase 3), and clipboard sync (Phase 5) are implemented in `quicshare-core` and wired into `quicshare-cli`. Server relay/storage fallback (Phase 7) remains **draft / not yet implemented**.
 >
 > **Finalized decisions:**
 > - **D1 (Transport):** `iroh` (`1.x`) — public relays/discovery disabled by default; see [ADR 0002](adr/0002-transport-iroh.md).
@@ -52,7 +52,7 @@ Pairing binds two devices' Ed25519 identities over an untrusted temporary byte-m
 - `OfferResponse { transfer_id, accept, reason?, resume_offsets }`
 - `TransferProgress { transfer_id, bytes }` (optional, rate limited)
 - `TransferDone { transfer_id }` / `TransferAbort { transfer_id, reason }`
-- `ClipboardUpdate { seq, origin_device_id, mime, payload }` (wire type defined; sync logic planned for Phase 5)
+- `ClipboardUpdate { seq, origin_device_id, mime, payload }` (Phase 5 — inline text/PNG sync up to `192 KiB` default; larger items are offered as a regular `TransferOffer`)
 - `Ping` / `Pong`
 
 ## Data Streams (Phase 3 — Implemented)
@@ -85,6 +85,14 @@ Receiver never trusts sender-provided paths:
 - Rejects empty/whitespace-only names, `.`, `..`, path separators (`/`, `\`), Windows forbidden characters (`: < > " | ? *`), control characters, trailing dots or spaces, names exceeding `255` bytes, and reserved Windows device names (`CON`, `PRN`, `AUX`, `NUL`, `COM0`–`COM9`, `LPT0`–`LPT9`, with or without extension).
 - Rejects duplicate filenames within an offer (case-insensitive).
 - Senders also strip parent directory components via `extract_safe_filename` before sending.
+
+## Clipboard Sync (Phase 5 — Implemented)
+
+- **Supported MIME types:** `text/plain;charset=utf-8` and `image/png`.
+- **Inline limit:** Default `192 KiB` (fits inside the `256 KiB` control-frame limit). Larger clipboard contents are written to a temporary file (`clipboard-<seq>.txt` or `.png`) and offered via the standard `TransferOffer` flow.
+- **Loop prevention:** Each update carries `(seq, origin_device_id)`. Receivers also track the BLAKE3 hash of the last applied content and record `(origin_device_id, seq, hash)` **before** writing to the OS clipboard so OS echo notifications never re-broadcast.
+- **Controls:** Both sending and applying require `global_paused == false` (persisted in `clipboard.cbor`) and per-device `clipboard_sync == true` (persisted in `devices.cbor`).
+- **Privacy:** Concealed/sensitive clipboard hints are skipped and clipboard payloads are redacted from logs and `Debug` output.
 
 ## Fallback Transport (Phase 7 — Draft)
 

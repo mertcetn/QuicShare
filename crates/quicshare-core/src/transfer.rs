@@ -414,12 +414,12 @@ impl TransferReceiver {
         peer_id: DeviceId,
         accept_fn: F,
         progress_tx: Option<mpsc::Sender<TransferProgressEvent>>,
-        mut cancel_rx: watch::Receiver<bool>,
+        cancel_rx: watch::Receiver<bool>,
     ) -> Result<TransferSummary, TransferError>
     where
         F: FnOnce(&TransferOfferInfo) -> bool,
     {
-        let (mut ctrl_send, mut ctrl_recv) = conn
+        let (ctrl_send, mut ctrl_recv) = conn
             .accept_bi()
             .await
             .map_err(|err| TransferError::StreamIo(err.to_string()))?;
@@ -433,6 +433,37 @@ impl TransferReceiver {
                 None => return Err(TransferError::StreamClosed),
             };
 
+        self.receive_from_offer(
+            conn,
+            ctrl_send,
+            ctrl_recv,
+            peer_id,
+            transfer_id,
+            files,
+            accept_fn,
+            progress_tx,
+            cancel_rx,
+        )
+        .await
+    }
+
+    /// Handles an incoming transfer offer whose initial `TransferOffer` frame has already been read.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn receive_from_offer<F>(
+        &self,
+        conn: &Connection,
+        mut ctrl_send: SendStream,
+        _ctrl_recv: RecvStream,
+        peer_id: DeviceId,
+        transfer_id: TransferId,
+        files: Vec<FileMetadata>,
+        accept_fn: F,
+        progress_tx: Option<mpsc::Sender<TransferProgressEvent>>,
+        mut cancel_rx: watch::Receiver<bool>,
+    ) -> Result<TransferSummary, TransferError>
+    where
+        F: FnOnce(&TransferOfferInfo) -> bool,
+    {
         let _permit = match self.concurrency.clone().try_acquire_owned() {
             Ok(permit) => permit,
             Err(_) => {

@@ -20,6 +20,12 @@ flowchart TD
         conn_mgr["conn_manager (event-driven accept/dial + backoff)"]
         protocol["protocol (CBOR framing, filename safety, limits)"]
         transfer["transfer (streaming 256 KiB chunks, BLAKE3, resume)"]
+        clipboard["clipboard (abstraction, arboard/clipboard-master, png)"]
+        clip_sync["clipboard_sync (loop prevention, toggles, transfer fallback)"]
+        clip_sync --> clipboard
+        clip_sync --> transfer
+        clip_sync --> protocol
+        clip_sync --> store
         transfer --> protocol
         transfer --> identity
         transfer --> error
@@ -54,8 +60,10 @@ flowchart TD
   - `transport` — Authenticated `iroh` QUIC endpoint (`QuicShareEndpoint`, ALPN `quicshare/1`) built from `Endpoint::builder(presets::Minimal)` (`RelayMode::Disabled`, no public lookup services), enforcing the paired-peer allowlist in `EndpointHooks` (`before_connect` and `after_handshake`).
   - `conn_manager` — Event-driven `ConnectionManager` connecting to discovered paired peers, tracking live connections, emitting `ConnectionEvent`s, and reconnecting on disconnect/failure with exponential backoff (`BackoffPolicy`).
   - `protocol` — Length-prefixed (`u32` big-endian) CBOR control messages and data-stream headers, `TransferId`, receiver-side offer limits, and strict cross-platform filename validation.
-  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
-- `crates/quicshare-cli` — Full CLI front end and two-process integration test harness (`pair`, `devices`, `send`, `daemon`, `remove`). See [cli.md](cli.md).
+  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver` with `receive_one` and `receive_from_offer`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
+  - `clipboard` — Platform-agnostic `ClipboardBackend` and `ClipboardEventSource` traits, redacted `ClipboardContent` (`text/plain;charset=utf-8` and `image/png`), pure-Rust PNG codec with dimension guards (`png 0.18.1`), concealed-format classifier, versioned-CBOR `FileClipboardSettingsStore`, `MockClipboard`, and desktop `arboard` / `clipboard-master` implementations (with isolated Windows concealed-format check).
+  - `clipboard_sync` — `ClipboardSyncEngine` enforcing global pause and per-device toggles, loop prevention (origin `DeviceId` + sequence number + BLAKE3 content hash recorded before OS write), concealed-content skipping, and automatic file-transfer fallback for payloads exceeding `max_inline_bytes` (`192 KiB` default).
+- `crates/quicshare-cli` — Full CLI front end and two-process integration test harness (`pair`, `devices`, `send`, `daemon` with optional `--clipboard-sync`, `clipboard`, `remove`). See [cli.md](cli.md).
 - `crates/quicshare-server` — Binary skeleton printing its banner and `quicshare-core` version (planned self-hosted server in Phase 7).
 - `crates/quicshare-ffi` — Library skeleton exposing `core_version()` (planned UniFFI bindings in Phase 8).
 

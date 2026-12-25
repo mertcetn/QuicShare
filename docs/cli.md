@@ -76,6 +76,24 @@ Remove a paired device and unpin its public key:
 quicshare-cli remove "Bob Laptop"
 ```
 
+### `clipboard`
+
+Manage global pause and per-device clipboard sync toggles (persisted in `clipboard.cbor` and `devices.cbor`):
+
+```sh
+quicshare-cli clipboard enable "Bob Laptop"
+quicshare-cli clipboard disable "Bob Laptop"
+quicshare-cli clipboard pause
+quicshare-cli clipboard resume
+quicshare-cli clipboard status
+```
+
+To enable live desktop clipboard monitoring and applying incoming updates in `daemon`:
+
+```sh
+quicshare-cli daemon --out-dir ./received --clipboard-sync
+```
+
 ## Two-Machine LAN Test Walkthrough
 
 1. On Machine A: run `quicshare-cli pair` and note the port and `XXX-XXX` code (use Machine A's LAN IP with Machine B).

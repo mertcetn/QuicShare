@@ -9,7 +9,7 @@
 - **Secrets handling:** Constant-time comparisons (`subtle`) are used for secret equality; `zeroize` / `Zeroizing` clears key material, pairing codes, and plaintext proof buffers on drop. Custom `Debug` implementations redact `DeviceIdentity`, `PairingCode`, and `PairingOffer`. Never log secrets, keys, or clipboard contents.
 - **Key storage:** `OsKeyringStore` uses the OS credential store on desktop targets (`windows-native`, `apple-native`, `linux-native`); `FileKeyStore` provides atomic writes with `0o600` permissions on Unix (and `0o700` on newly created parent directories).
 - **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Planned.)
-- **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. (Planned.)
+- **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. `ClipboardContent`'s `Debug` implementation redacts payloads, and logs contain only sizes, MIME types, sequence numbers, and short device IDs. (Implemented in Phase 5; see platform caveat below.)
 - **End-to-end encryption for server paths:** The optional self-hosted server (`iroh-relay` / storage) must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps. (Planned.)
 - **Input hardening:** Enforce strict byte-length limits before CBOR deserialization (256 KiB control frames, 256-byte data headers, 4096-byte pairing frames), validate device names (non-empty, max 128 chars, no control characters), strictly validate filenames (reject traversal, separators, Windows reserved names, control chars, trailing dots/spaces, >255 bytes), enforce offer and concurrency limits, verify full-file BLAKE3 hashes before atomic rename, and fuzz all network-facing parsers (Phase 11).
 - **Unsafe code policy:** Workspace sets `unsafe_code = "deny"`.
@@ -40,6 +40,18 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `proptest` | `1.12.0` | `MIT OR Apache-2.0` | Dev-dependency only for property-based framing and parser safety tests. Not linked into production binaries. |
 | `clap` | `4.6.10` | `MIT OR Apache-2.0` | CLI argument parsing (`derive`, `env`) in `quicshare-cli`. No active RustSec advisories found on 2026-12-25. |
 | `tracing-subscriber` | `0.3.24` | `MIT` | CLI structured log formatting to stderr (`env-filter`). Includes fix for `RUSTSEC-2025-0055` (ANSI escape injection fixed in `0.3.20`). |
+| `png` | `0.18.1` | `MIT OR Apache-2.0` | Pure Rust PNG encoder/decoder for clipboard images. Enforces `16384x16384` max dimension and `64 MiB` max decoded RGBA buffer size before allocation. |
+| `arboard` | `3.7.0` | `MIT OR Apache-2.0` | Desktop-only clipboard read/write (`wayland-data-control` enabled on Linux; pure-Rust `x11rb` + `wl-clipboard-rs`). No active RustSec advisories found on 2026-12-25. |
+| `clipboard-master` | `4.1.0` | `MIT` | Desktop-only event-driven clipboard change notifications. No active RustSec advisories found on 2026-12-25. |
+| `windows-sys` | `0.61.2` | `MIT OR Apache-2.0` | Windows-only `Win32_System_DataExchange` feature for concealed clipboard format checks (`RegisterClipboardFormatW`, `IsClipboardFormatAvailable`). Already present transitively. |
+
+### Isolated `unsafe` Usage
+
+- `crates/quicshare-core/src/clipboard.rs` (`os_clipboard_is_concealed`, Windows only): calls `RegisterClipboardFormatW` and `IsClipboardFormatAvailable` on static, NUL-terminated UTF-16 format names (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`). Both pointers remain valid for the duration of the call and are not retained by the OS.
+
+### Known Clipboard Privacy Caveats
+
+- **macOS / Linux concealed hints:** `is_concealed_format_name` classifies Windows, macOS (`org.nspasteboard.ConcealedType`, etc.), and Linux (`x-kde-passwordManagerHint`, etc.) hints, and Windows actively queries those formats via Win32. Native macOS `NSPasteboard` and Linux X11/Wayland MIME-type inspection are not yet wired into `DesktopClipboard::read()` and will be added during platform hardening/desktop app work.
 
 ### Known Key-Storage Caveats
 

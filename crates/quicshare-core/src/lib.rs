@@ -1,3 +1,5 @@
+pub mod clipboard;
+pub mod clipboard_sync;
 pub mod conn_manager;
 pub mod discovery;
 pub mod error;
@@ -8,6 +10,16 @@ pub mod store;
 pub mod transfer;
 pub mod transport;
 
+pub use clipboard::{
+    ClipboardBackend, ClipboardContent, ClipboardEventSource, ClipboardRead, ClipboardSettings,
+    ClipboardSettingsStore, ClipboardWatchGuard, DEFAULT_MAX_INLINE_CLIPBOARD_BYTES,
+    FileClipboardSettingsStore, MAX_DECODED_RGBA_BYTES, MAX_PNG_DIMENSION, MIME_IMAGE_PNG,
+    MIME_TEXT_PLAIN, MemoryClipboardSettingsStore, MockClipboard, decode_png_to_rgba,
+    encode_rgba_to_png, is_concealed_format_name,
+};
+#[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
+pub use clipboard::{DesktopClipboard, DesktopClipboardWatcher};
+pub use clipboard_sync::{ClipboardSyncEngine, ClipboardSyncEvent, send_clipboard_update};
 pub use conn_manager::{
     BackoffPolicy, ConnectionDirection, ConnectionEvent, ConnectionManager, ConnectionManagerHandle,
 };
@@ -16,14 +28,15 @@ pub use discovery::{
     device_id_hash, is_valid_device_id_hash, parse_discovered_service, resolve_paired_peer,
 };
 pub use error::{
-    CoreError, DiscoveryError, IdentityError, PairingError, StoreError, TransferError,
-    TransportError,
+    ClipboardError, CoreError, DiscoveryError, IdentityError, PairingError, StoreError,
+    TransferError, TransportError,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use identity::OsKeyringStore;
 pub use identity::{
     DeviceId, DeviceIdentity, FallbackKeyStore, FileKeyStore, KeyStore, MemoryKeyStore,
 };
+pub use iroh::endpoint::Connection;
 pub use pairing::{
     DEFAULT_CODE_TTL, DEFAULT_MAX_ATTEMPTS, DEFAULT_MAX_MESSAGE_BYTES, PairingCode, PairingConfig,
     PairingJoiner, PairingOffer, PairingOfferServer, PairingWireMessage, PendingJoiner,

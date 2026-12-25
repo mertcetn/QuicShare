@@ -22,6 +22,7 @@ ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
 mdns-sd = { version = "0.23.1", default-features = false, features = ["async"] }
+png = "0.18.1"
 proptest = "1.12.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_bytes = "0.11.19"

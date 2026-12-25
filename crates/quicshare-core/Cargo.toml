@@ -13,6 +13,7 @@ ed25519-dalek.workspace = true
 getrandom.workspace = true
 iroh.workspace = true
 mdns-sd.workspace = true
+png.workspace = true
 serde.workspace = true
 serde_bytes.workspace = true
 spake2.workspace = true
@@ -23,8 +24,13 @@ tokio.workspace = true
 tracing.workspace = true
 zeroize.workspace = true
 
+[target.'cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))'.dependencies]
+arboard = { version = "3.7.0", features = ["wayland-data-control"] }
+clipboard-master = "4.1.0"
+
 [target.'cfg(target_os = "windows")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["windows-native"] }
+windows-sys = { version = "0.61.2", features = ["Win32_System_DataExchange"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 keyring = { version = "3.6.3", default-features = false, features = ["apple-native"] }
