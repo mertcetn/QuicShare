@@ -42,4 +42,4 @@ cargo tauri build --bundles deb        # Linux
 cargo tauri build --bundles dmg        # macOS
 ```
 
-CI (`.github/workflows/ci.yml`) builds and verifies desktop bundles on Windows, Linux, and macOS.
+CI (`.github/workflows/desktop-bundle.yml`) builds and verifies desktop bundles on Windows, Linux, and macOS whenever `apps/desktop/**` changes or on manual dispatch (and `.github/workflows/release.yml` packages them on every `release` push).
