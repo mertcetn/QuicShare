@@ -1,19 +1,27 @@
-# Self-hosted iroh-relay 1.x configuration template for QuicShare.
-# Replace `relay.example.com` and `ops@example.com` with your domain and email.
+# Self-hosted iroh-relay 1.7.x configuration for QuicShare.
+#
+# Default below runs plain HTTP on port 3340 so local `docker compose up -d`
+# starts immediately without a public domain or TLS certificate.
+# For production HTTPS + QUIC address discovery, comment out the local lines
+# and uncomment the production TLS block below.
 
 enable_relay = true
-http_bind_addr = "0.0.0.0:80"
+http_bind_addr = "0.0.0.0:3340"
+enable_quic_addr_discovery = false
+enable_metrics = false
 
-enable_quic_addr_discovery = true
-quic_bind_addr = "0.0.0.0:7842"
-
-[tls]
-hostname = "relay.example.com"
-cert_mode = "LetsEncrypt"
-prod_tls = true
-cert_dir = "/var/lib/iroh-relay/certs"
-https_bind_addr = "0.0.0.0:443"
-contact = "ops@example.com"
-
-[access]
+# Must be a top-level key (NOT under an [access] table) in iroh-relay 1.7.
 access = "everyone"
+
+# --- Production example (Let's Encrypt TLS + QUIC address discovery) ---
+# http_bind_addr = "0.0.0.0:80"
+# enable_quic_addr_discovery = true
+#
+# [tls]
+# hostname = "relay.example.com"
+# cert_mode = "LetsEncrypt"
+# prod_tls = true
+# cert_dir = "/var/lib/iroh-relay/certs"
+# https_bind_addr = "0.0.0.0:443"
+# quic_bind_addr = "0.0.0.0:7842"
+# contact = "ops@example.com"

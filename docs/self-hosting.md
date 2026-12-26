@@ -12,8 +12,19 @@
 
 ## Option 1: Docker Compose (`quicshare-server` + `iroh-relay` sidecar)
 
-1. Edit [deploy/relay.toml](../deploy/relay.toml) and replace `relay.example.com` and `ops@example.com` with your relay domain and Let's Encrypt email.
-2. Start both services with environment variables pointing to your public HTTPS server domain:
+### Local testing (no domain required)
+
+`deploy/relay.toml` and `docker-compose.yml` default to local loopback ports (`127.0.0.1:8080` for the API and `127.0.0.1:3340` for plain-HTTP `iroh-relay`) so you can start immediately:
+
+```sh
+docker compose up -d --build
+```
+
+### Production (public HTTPS + QUIC address discovery)
+
+1. Edit [deploy/relay.toml](../deploy/relay.toml): switch `http_bind_addr` to `"0.0.0.0:80"`, set `enable_quic_addr_discovery = true`, and uncomment the `[tls]` block with your relay domain and Let's Encrypt email (`quic_bind_addr` lives inside `[tls]` in `iroh-relay 1.7.x`, and `access = "everyone"` must stay a top-level key).
+2. In [docker-compose.yml](../docker-compose.yml), uncomment ports `"80:80"`, `"443:443"`, and `"7842:7842/udp"` on `iroh-relay`.
+3. Start both services with environment variables pointing to your public HTTPS domains:
 
 ```sh
 QUICSHARE_RP_ID=files.example.com \
@@ -22,8 +33,8 @@ QUICSHARE_RELAY_URL=https://relay.example.com \
 docker compose up -d --build
 ```
 
-3. Configure your reverse proxy (e.g., Caddy) to forward `https://files.example.com` to `127.0.0.1:8080`.
-4. Open ports `80/tcp`, `443/tcp`, and `7842/udp` on your firewall for `iroh-relay`.
+4. Configure your reverse proxy (e.g., Caddy) to forward `https://files.example.com` to `127.0.0.1:8080`.
+5. Open ports `80/tcp`, `443/tcp`, and `7842/udp` on your firewall for `iroh-relay`.
 
 ## Option 2: Single-Container / Embedded Relay (Free-Tier Hosts)
 
