@@ -44,9 +44,20 @@ jobs:
           gradle-version: "8.9"
 
       - name: Build Rust .so libraries and UniFFI Kotlin bindings
-        env:
-          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
-        run: ./apps/android/build-rust.sh
+        run: |
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -n "${ANDROID_NDK_LATEST_HOME:-}" ]; then
+            ANDROID_NDK_HOME="${ANDROID_NDK_LATEST_HOME}"
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -d "${ANDROID_HOME:-}/ndk" ]; then
+            ANDROID_NDK_HOME="$(ls -1d "${ANDROID_HOME}/ndk/"* 2>/dev/null | sort -V | tail -n1 || true)"
+          fi
+          if [ -z "${ANDROID_NDK_HOME:-}" ] && [ -x "${ANDROID_HOME:-}/cmdline-tools/latest/bin/sdkmanager" ]; then
+            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" "ndk;28.2.13676358" > /dev/null
+            ANDROID_NDK_HOME="${ANDROID_HOME}/ndk/28.2.13676358"
+          fi
+          echo "Using ANDROID_NDK_HOME=${ANDROID_NDK_HOME:-<unset>}"
+          export ANDROID_NDK_HOME
+          bash ./apps/android/build-rust.sh
 
       - name: Build debug APK and run unit tests
         working-directory: apps/android
