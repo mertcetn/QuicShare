@@ -4,10 +4,10 @@ QuicShare is an open-source, cross-platform tool for fast file sharing and clipb
 
 ## Status
 
-**Phase 7 — Self-hosted server (`quicshare-server`, Docker / `iroh-relay`).**
+**Phase 8 — Android (`quicshare-ffi` UniFFI + Kotlin Jetpack Compose + Optional UnifiedPush).**
 
-- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing (in-process and temporary TCP channel), privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (default `RelayMode::Disabled`, optional self-hosted `RelayMode::Custom` relay fallback), event-driven connection manager with exponential backoff, streaming file transfer protocol (CBOR control messages, 256 KiB pipelined chunks, BLAKE3 verification, resume, cancellation, filename safety, atomic rename, async offer approval), `quicshare-cli` (`pair`, `devices`, `send`, `daemon`, `clipboard`, `remove`), clipboard sync (text + PNG, `192 KiB` inline limit with file-transfer fallback, echo-loop prevention, persisted per-device toggles & global pause, Windows concealed-format exclusion), Tauri 2 desktop app (`quicshare-desktop`: system tray, Drop Box, main window, notifications, autostart, lazy webview lifecycle), and `quicshare-server` (Argon2id + WebAuthn Passkey owner login, optional client-side `QSE1` chunked `AES-256-GCM` E2E storage with wrapped keys, Ed25519 device auth, resumable chunked uploads, HTTP `Range` downloads, quotas, expiry sweeper, rate limiting, embedded or sidecar `iroh-relay`, `Dockerfile` + `docker-compose.yml`).
-- Planned (not yet implemented): Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
+- Implemented: Ed25519 identity & key storage, paired-device store, SPAKE2 pairing (in-process & TCP), mDNS discovery, authenticated `iroh` QUIC transport (default `RelayMode::Disabled`, optional self-hosted `RelayMode::Custom`), connection manager, streaming file transfer (including trait-based `send_stream_sources` for Android `content://` URIs), `quicshare-cli`, clipboard sync, Tauri 2 desktop app (`quicshare-desktop`), self-hosted server (`quicshare-server` + Docker/Compose + `iroh-relay` + Passkeys + optional E2E), `quicshare-ffi` (UniFFI `0.33.0`), and `apps/android` (Jetpack Compose, Share Sheet, Quick Settings Receive tile, on-demand foreground service, optional UnifiedPush 3.x).
+- Planned (not yet implemented): web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
 
 See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision points.
 
@@ -17,13 +17,13 @@ See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision po
 QuicShare/
 ├─ Cargo.toml                  # Rust workspace definition
 ├─ crates/
-│  ├─ quicshare-core/          # Identity, pairing, and paired-device store
-│  ├─ quicshare-cli/           # CLI binary (skeleton)
-│  ├─ quicshare-server/        # Self-hosted server binary (skeleton)
-│  └─ quicshare-ffi/           # Android FFI library crate (skeleton)
+│  ├─ quicshare-core/          # Identity, pairing, transport, transfer, clipboard, crypto
+│  ├─ quicshare-cli/           # CLI front end and two-process test harness
+│  ├─ quicshare-server/        # Self-hosted relay, Passkey auth, and optional E2E storage
+│  └─ quicshare-ffi/           # UniFFI 0.33.0 Rust↔Kotlin bridge
 ├─ apps/
 │  ├─ desktop/                 # Tauri 2 desktop app (Rust backend + static frontend)
-│  ├─ android/                 # Planned Android app (Phase 8)
+│  ├─ android/                 # Kotlin/Jetpack Compose Android app (optional UnifiedPush)
 │  └─ web/                     # Planned server web UI (Phase 9)
 ├─ docs/                       # Project documentation and ADRs
 └─ .github/workflows/          # CI and release workflows

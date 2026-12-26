@@ -384,6 +384,270 @@ pub async fn send_files(
     }
 }
 
+/// Abstract streaming file source allowing non-filesystem inputs (such as Android
+/// `content://` URIs) to send files with constant bounded memory usage.
+pub trait StreamFileSource: Send + Sync {
+    /// Unsanitized display name (validated and sanitized by the sender).
+    fn name(&self) -> &str;
+
+    /// Total byte length declared for this source.
+    fn size(&self) -> u64;
+
+    /// Reads up to `max_bytes` from the current stream position, returning an empty `Vec` on EOF.
+    fn read_chunk(&self, max_bytes: usize) -> std::io::Result<Vec<u8>>;
+
+    /// Rewinds the stream to byte offset `0`.
+    fn reset(&self) -> std::io::Result<()>;
+}
+
+/// Sends one or more streaming sources (e.g. Android `content://` URIs) over an authenticated
+/// `iroh` connection with constant bounded memory, BLAKE3 verification, cancellation, and resume.
+pub async fn send_stream_sources(
+    conn: &Connection,
+    sources: Vec<Arc<dyn StreamFileSource>>,
+    limits: ProtocolLimits,
+    progress_tx: Option<mpsc::Sender<TransferProgressEvent>>,
+    cancel_rx: watch::Receiver<bool>,
+) -> Result<SendSummary, TransferError> {
+    if sources.is_empty() {
+        return Err(TransferError::EmptyOffer);
+    }
+    if sources.len() > limits.max_files_per_offer {
+        return Err(TransferError::TooManyFiles {
+            count: sources.len(),
+            max: limits.max_files_per_offer,
+        });
+    }
+
+    let chunk_size = limits.chunk_size.max(4096);
+    let mut files = Vec::with_capacity(sources.len());
+    let mut seen_names = HashSet::with_capacity(sources.len());
+
+    for source in &sources {
+        if *cancel_rx.borrow() {
+            return Err(TransferError::Cancelled);
+        }
+        let name = extract_safe_filename(Path::new(source.name()), limits.max_filename_bytes)?;
+        if !seen_names.insert(name.to_ascii_lowercase()) {
+            return Err(TransferError::DuplicateFilename);
+        }
+        let declared_size = source.size();
+        let src_clone = Arc::clone(source);
+        let (actual_size, digest) =
+            tokio::task::spawn_blocking(move || -> Result<(u64, [u8; 32]), TransferError> {
+                src_clone.reset()?;
+                let mut hasher = blake3::Hasher::new();
+                let mut total = 0u64;
+                loop {
+                    let chunk = src_clone.read_chunk(chunk_size)?;
+                    if chunk.is_empty() {
+                        break;
+                    }
+                    hasher.update(&chunk);
+                    total = total.saturating_add(chunk.len() as u64);
+                }
+                Ok((total, *hasher.finalize().as_bytes()))
+            })
+            .await
+            .map_err(|err| TransferError::StreamIo(err.to_string()))??;
+        if actual_size != declared_size {
+            return Err(TransferError::UnexpectedFileSize {
+                expected: declared_size,
+                actual: actual_size,
+            });
+        }
+        files.push(FileMetadata {
+            name,
+            size: actual_size,
+            blake3_hash: Some(digest),
+        });
+    }
+
+    validate_transfer_offer(&files, &limits)?;
+    let transfer_id = TransferId::generate()?;
+    let total_bytes: u64 = files.iter().map(|f| f.size).sum();
+
+    let (mut ctrl_send, mut ctrl_recv) = conn
+        .open_bi()
+        .await
+        .map_err(|err| TransferError::StreamIo(err.to_string()))?;
+
+    write_control_message(
+        &mut ctrl_send,
+        &ControlMessage::TransferOffer {
+            transfer_id,
+            files: files.clone(),
+        },
+        limits.max_control_message_bytes,
+    )
+    .await?;
+
+    let resume_offsets =
+        match read_control_message(&mut ctrl_recv, limits.max_control_message_bytes).await? {
+            Some(ControlMessage::OfferResponse {
+                transfer_id: resp_id,
+                accept,
+                reason,
+                resume_offsets,
+            }) if resp_id == transfer_id => {
+                if !accept {
+                    return Err(TransferError::Rejected { reason });
+                }
+                if resume_offsets.is_empty() {
+                    vec![0u64; files.len()]
+                } else if resume_offsets.len() != files.len() {
+                    return Err(TransferError::InvalidFrame(
+                        "resume_offsets length mismatch".into(),
+                    ));
+                } else {
+                    for (idx, (&offset, meta)) in resume_offsets.iter().zip(&files).enumerate() {
+                        if offset > meta.size {
+                            return Err(TransferError::InvalidResumeOffset {
+                                file_index: idx,
+                                offset,
+                                size: meta.size,
+                            });
+                        }
+                    }
+                    resume_offsets
+                }
+            }
+            Some(ControlMessage::TransferAbort {
+                transfer_id: abort_id,
+                reason,
+            }) if abort_id == transfer_id => return Err(TransferError::Aborted { reason }),
+            Some(_) => return Err(TransferError::UnexpectedMessage),
+            None => return Err(TransferError::StreamClosed),
+        };
+
+    let mut total_bytes_sent = 0u64;
+    let mut resumed_bytes_skipped = 0u64;
+    let mut last_progress = Instant::now() - PROGRESS_MIN_INTERVAL;
+
+    for (idx, (source, meta)) in sources.iter().zip(&files).enumerate() {
+        let offset = resume_offsets[idx];
+        resumed_bytes_skipped = resumed_bytes_skipped.saturating_add(offset);
+        if offset == meta.size {
+            continue;
+        }
+        if *cancel_rx.borrow() {
+            let _ = send_abort(
+                &mut ctrl_send,
+                transfer_id,
+                "cancelled by sender",
+                limits.max_control_message_bytes,
+            )
+            .await;
+            return Err(TransferError::Cancelled);
+        }
+
+        let mut uni = conn
+            .open_uni()
+            .await
+            .map_err(|err| TransferError::StreamIo(err.to_string()))?;
+        write_data_header(
+            &mut uni,
+            &DataStreamHeader {
+                transfer_id,
+                file_index: u32::try_from(idx)
+                    .map_err(|_| TransferError::InvalidHeader("file index overflow".into()))?,
+                offset,
+            },
+        )
+        .await?;
+
+        let (chunk_tx, mut chunk_rx) = mpsc::channel::<Vec<u8>>(IO_PIPELINE_DEPTH);
+        let src_clone = Arc::clone(source);
+        let reader_task = tokio::task::spawn_blocking(move || -> Result<(), TransferError> {
+            src_clone.reset()?;
+            let mut remaining_skip = offset;
+            while remaining_skip > 0 {
+                let to_read = (remaining_skip as usize).min(chunk_size);
+                let skipped = src_clone.read_chunk(to_read)?;
+                if skipped.is_empty() {
+                    return Err(TransferError::UnexpectedFileSize {
+                        expected: offset,
+                        actual: offset - remaining_skip,
+                    });
+                }
+                remaining_skip -= skipped.len() as u64;
+            }
+            loop {
+                let chunk = src_clone.read_chunk(chunk_size)?;
+                if chunk.is_empty() {
+                    break;
+                }
+                if chunk_tx.blocking_send(chunk).is_err() {
+                    break;
+                }
+            }
+            Ok(())
+        });
+
+        let mut file_bytes = offset;
+        while let Some(chunk) = chunk_rx.recv().await {
+            if *cancel_rx.borrow() {
+                drop(chunk_rx);
+                let _ = reader_task.await;
+                let _ = uni.reset(ERR_CODE_TRANSFER_ABORT.into());
+                let _ = send_abort(
+                    &mut ctrl_send,
+                    transfer_id,
+                    "cancelled by sender",
+                    limits.max_control_message_bytes,
+                )
+                .await;
+                return Err(TransferError::Cancelled);
+            }
+            let chunk_len = chunk.len() as u64;
+            uni.write_all(&chunk)
+                .await
+                .map_err(|err| TransferError::StreamIo(err.to_string()))?;
+            file_bytes = file_bytes.saturating_add(chunk_len);
+            total_bytes_sent = total_bytes_sent.saturating_add(chunk_len);
+            emit_progress(
+                &progress_tx,
+                &mut last_progress,
+                file_bytes == meta.size,
+                TransferProgressEvent {
+                    transfer_id,
+                    file_index: idx as u32,
+                    file_bytes,
+                    file_total_bytes: meta.size,
+                    total_bytes_transferred: resumed_bytes_skipped.saturating_add(total_bytes_sent),
+                    total_bytes,
+                },
+            );
+        }
+
+        reader_task
+            .await
+            .map_err(|err| TransferError::StreamIo(err.to_string()))??;
+        uni.finish()
+            .map_err(|err| TransferError::StreamIo(err.to_string()))?;
+    }
+
+    match read_control_message(&mut ctrl_recv, limits.max_control_message_bytes).await? {
+        Some(ControlMessage::TransferDone {
+            transfer_id: done_id,
+        }) if done_id == transfer_id => {
+            let _ = ctrl_send.finish();
+            Ok(SendSummary {
+                transfer_id,
+                files_sent: files.len(),
+                total_bytes_sent,
+                resumed_bytes_skipped,
+            })
+        }
+        Some(ControlMessage::TransferAbort {
+            transfer_id: abort_id,
+            reason,
+        }) if abort_id == transfer_id => Err(TransferError::Aborted { reason }),
+        Some(_) => Err(TransferError::UnexpectedMessage),
+        None => Err(TransferError::StreamClosed),
+    }
+}
+
 /// Receives incoming file transfers with limit enforcement, confirmation callback,
 /// pipelined streaming BLAKE3 verification, resume support, and atomic temp-file rename.
 pub struct TransferReceiver {

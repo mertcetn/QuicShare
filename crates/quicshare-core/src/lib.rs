@@ -67,9 +67,9 @@ pub use store::{
     validate_device_name,
 };
 pub use transfer::{
-    FileCollisionPolicy, ReceivedFile, SendSummary, TransferCancelHandle, TransferOfferInfo,
-    TransferProgressEvent, TransferReceiver, TransferSummary, cancel_channel, hash_file_streaming,
-    resume_part_path, send_files,
+    FileCollisionPolicy, ReceivedFile, SendSummary, StreamFileSource, TransferCancelHandle,
+    TransferOfferInfo, TransferProgressEvent, TransferReceiver, TransferSummary, cancel_channel,
+    hash_file_streaming, resume_part_path, send_files, send_stream_sources,
 };
 pub use transport::{
     ERR_CODE_UNPAIRED_PEER, QUICSHARE_ALPN, QuicShareEndpoint, TransportConfig,

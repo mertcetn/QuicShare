@@ -3,9 +3,39 @@ name = "quicshare-ffi"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+repository.workspace = true
+description = "UniFFI bindings exposing quicshare-core to the Android Kotlin app"
+
+[lib]
+name = "quicshare_ffi"
+crate-type = ["cdylib", "rlib"]
+
+[features]
+default = []
+bindgen-cli = ["uniffi/cli"]
+
+[[bin]]
+name = "uniffi-bindgen"
+path = "src/bin/uniffi_bindgen.rs"
+required-features = ["bindgen-cli"]
 
 [dependencies]
+base64.workspace = true
+blake3.workspace = true
 quicshare-core = { path = "../quicshare-core" }
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+uniffi.workspace = true
 
-[lints]
-workspace = true
+[dev-dependencies]
+tempfile.workspace = true
+
+# UniFFI proc-macro scaffolding expands `unsafe` FFI glue internally.
+# Zero hand-written `unsafe` blocks are permitted in this crate.
+[lints.rust]
+unsafe_code = "allow"
+
+[lints.clippy]
+all = "warn"

@@ -2,14 +2,15 @@
 
 This document tracks the implemented architecture of QuicShare and is updated whenever components are added, changed, or removed.
 
-## Current State (Phase 7 — Self-Hosted Server, Optional E2E & Relay)
+## Current State (Phase 8 — Android App with UniFFI & Optional UnifiedPush)
 
 ```mermaid
 flowchart TD
     desktop["quicshare-desktop (Tauri 2, Phase 6)"] --> core["quicshare-core (lib)"]
     cli["quicshare-cli (bin, Phase 4)"] --> core
     server["quicshare-server (axum + SQLite + iroh-relay, Phase 7)"] --> core
-    ffi["quicshare-ffi (lib, skeleton)"] --> core
+    android["apps/android (Kotlin Compose + Share Sheet + UnifiedPush, Phase 8)"] --> ffi["quicshare-ffi (UniFFI 0.33.0)"]
+    ffi --> core
 
     subgraph core_mods["quicshare-core modules"]
         error["error"]
@@ -63,7 +64,7 @@ flowchart TD
   - `transport` — Authenticated `iroh` QUIC endpoint (`QuicShareEndpoint`, ALPN `quicshare/1`) built from `Endpoint::builder(presets::Minimal)` (`RelayMode::Disabled` by default, or explicit self-hosted `RelayMode::Custom` when `TransportConfig::relay_url` is set; never public n0 relays), enforcing the paired-peer allowlist in `EndpointHooks` (`before_connect` and `after_handshake`). Supports `connect_with_relay` for UDP-blocked relay fallback.
   - `conn_manager` — Event-driven `ConnectionManager` connecting to discovered paired peers, tracking live connections, emitting `ConnectionEvent`s, and reconnecting on disconnect/failure with exponential backoff (`BackoffPolicy`).
   - `protocol` — Length-prefixed (`u32` big-endian) CBOR control messages and data-stream headers, `TransferId`, receiver-side offer limits, and strict cross-platform filename validation.
-  - `transfer` — Constant-memory streaming file sender (`send_files`) and receiver (`TransferReceiver` with `receive_one`, `receive_from_offer`, and `receive_from_offer_async`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
+  - `transfer` — Constant-memory streaming file sender (`send_files`, plus trait-based `send_stream_sources` for Android `content://` URIs) and receiver (`TransferReceiver` with `receive_one`, `receive_from_offer`, and `receive_from_offer_async`) using 256 KiB buffers, per-file unidirectional QUIC streams, BLAKE3 integrity verification, partial-file resume (`.quicshare-<hash>.part`), rate-limited progress events, cooperative cancellation, concurrency limiting, and atomic rename with collision policy (`Rename`, `Overwrite`, `Reject`).
   - `clipboard` — Platform-agnostic `ClipboardBackend` and `ClipboardEventSource` traits, redacted `ClipboardContent` (`text/plain;charset=utf-8` and `image/png`), pure-Rust PNG codec with dimension guards (`png 0.18.1`), concealed-format classifier, versioned-CBOR `FileClipboardSettingsStore`, `MockClipboard`, and desktop `arboard` / `clipboard-master` implementations (with isolated Windows concealed-format check).
   - `clipboard_sync` — `ClipboardSyncEngine` enforcing global pause and per-device toggles, loop prevention (origin `DeviceId` + sequence number + BLAKE3 content hash recorded before OS write), concealed-content skipping, and automatic file-transfer fallback for payloads exceeding `max_inline_bytes` (`192 KiB` default).
   - `cloud_crypto` — Optional client-side cloud drop-box encryption (`VaultKey`, streaming chunked `QSE1` `AES-256-GCM` WebCrypto-compatible format with per-chunk nonce derivation and finality AAD, plus `encrypt_metadata`/`decrypt_metadata`).
@@ -80,7 +81,8 @@ flowchart TD
   - One-time enrollment tokens + Ed25519 signed-request device authentication with bounded nonce replay cache.
   - Chunked resumable uploads (`POST` / `HEAD` / `PATCH` / `complete`), streaming HTTP `Range` downloads, storage quotas, expiry sweeper, and per-IP rate limiting.
   - Deployment files: `Dockerfile`, `docker-compose.yml` (with `iroh-relay` sidecar), and `deploy/relay.toml`. See [self-hosting.md](self-hosting.md).
-- `crates/quicshare-ffi` — Library skeleton exposing `core_version()` (planned UniFFI bindings in Phase 8).
+- `crates/quicshare-ffi` — UniFFI `0.33.0` cdylib/rlib bridge exposing `QuicShareNode`, foreign `AndroidContentSource` (bounded chunked `content://` streaming), and `QuicShareEventListener` to Kotlin. Runs zero background network listeners until `start_listening()` is explicitly called.
+- `apps/android` — Kotlin / Jetpack Compose Android app (`minSdk 26`, `targetSdk 35`) with Share Sheet target (`ShareActivity`), on-demand `TransferForegroundService`, Quick Settings tile (`ReceiveTileService`), optional UnifiedPush 3.x `PushService` (`QuicSharePushService`), and `build-rust.{ps1,sh}` cross-compilation scripts for `arm64-v8a` and `x86_64`. See [apps/android/README.md](../apps/android/README.md).
 
 ### Workspace Lint Policy
 
@@ -89,7 +91,6 @@ flowchart TD
 
 ## Planned Directories (Not Yet Implemented)
 
-- `apps/android` — Kotlin/Jetpack Compose Android client using `quicshare-ffi` (Phase 8).
 - `apps/web` — Static web UI embedded in and served by `quicshare-server` (Phase 9).
 
 ## Planned Server Deployment (Phase 7 — Not Yet Implemented)
@@ -106,5 +107,6 @@ Completed decisions are recorded in [docs/adr/](adr/README.md):
 - [ADR 0003](adr/0003-wire-format-cbor.md) — CBOR / `ciborium` wire format (D2)
 - [ADR 0004](adr/0004-desktop-ui-tauri-2.md) — Tauri 2 desktop UI framework (D6)
 - [ADR 0005](adr/0005-server-storage-and-auth-model.md) — Optional client-side E2E storage with single-owner Web login and Passkeys (D3)
+- [ADR 0006](adr/0006-android-wakeup-optional-unifiedpush.md) — Optional UnifiedPush for Android wake-up (D4)
 
-Open decision point (D4) remains in Section 9 of [PROJECT.md](PROJECT.md).
+All v1 architectural decision points (D1–D6) are now resolved.

@@ -68,7 +68,20 @@ This document records reproducible performance and memory measurements across Qu
 - The transient `40.49 MiB` peak is driven by Argon2id's default memory-hard hashing parameters (~19 MiB) during `POST /api/v1/setup`, which is released immediately after hashing.
 - Measured on Windows without an active embedded `iroh-relay` workload. Linux container memory measurement under concurrent `iroh-relay` sessions remains to be recorded.
 
+## Phase 8 — Android Artifact Sizes (Windows Cross-Compile)
+
+- **Date:** 2026-12-26
+- **Environment:** Windows host, Android NDK `28.2.13676358`, JDK `21.0.11`, Gradle `8.9`, Kotlin `2.2.10`, Rust `aarch64-linux-android` & `x86_64-linux-android` (`--release` for native `.so`, `debug` APK packaging both ABIs)
+
+| Artifact | Size |
+|---|---:|
+| `arm64-v8a/libquicshare_ffi.so` (`--release`) | `21.74 MiB` (`22,798,384` bytes) |
+| `x86_64/libquicshare_ffi.so` (`--release`) | `21.51 MiB` (`22,552,936` bytes) |
+| `app-debug.apk` (dual-ABI debug APK, unminified) | `60.71 MiB` (`63,655,159` bytes) |
+
+- Overnight idle battery drain on physical Android hardware has **not** yet been measured and remains pending user device testing (protocol documented in [apps/android/README.md](../apps/android/README.md#overnight-idle-battery-test-method)).
+
 ## Planned Measurements
 
 - **Phase 4:** Two-machine physical LAN throughput (1 Gbps / Wi-Fi).
-- **Phase 8:** Android overnight idle battery drain.
+- **Phase 8:** Android overnight idle battery drain on physical hardware (pending user device test).

@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">QuicShare</string>
+    <string name="share_target_label">QuicShare</string>
+    <string name="tile_receive_label">QuicShare Receive</string>
+</resources>

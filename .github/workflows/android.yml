@@ -1,0 +1,61 @@
+name: Android
+
+on:
+  push:
+    branches: [master, release]
+    paths:
+      - "apps/android/**"
+      - "crates/quicshare-ffi/**"
+      - ".github/workflows/android.yml"
+  pull_request:
+    branches: [master]
+    paths:
+      - "apps/android/**"
+      - "crates/quicshare-ffi/**"
+      - ".github/workflows/android.yml"
+  workflow_dispatch:
+
+jobs:
+  build-apk:
+    name: build android debug APK
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install Rust toolchain with Android targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,x86_64-linux-android
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+
+      - name: Build Rust .so libraries and UniFFI Kotlin bindings
+        env:
+          ANDROID_NDK_HOME: ${{ env.ANDROID_NDK_LATEST_HOME }}
+        run: ./apps/android/build-rust.sh
+
+      - name: Build debug APK and run unit tests
+        working-directory: apps/android
+        run: gradle assembleDebug testDebugUnitTest
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: quicshare-android-debug
+          retention-days: 5
+          if-no-files-found: error
+          path: apps/android/app/build/outputs/apk/debug/*.apk

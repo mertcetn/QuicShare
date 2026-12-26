@@ -624,3 +624,98 @@ async fn receive_from_offer_async_accepts_and_rejects_via_oneshot() {
     .await
     .expect("test timed out");
 }
+
+struct MemStreamSource {
+    name: String,
+    data: Vec<u8>,
+    pos: std::sync::Mutex<usize>,
+}
+
+impl quicshare_core::StreamFileSource for MemStreamSource {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn size(&self) -> u64 {
+        self.data.len() as u64
+    }
+
+    fn read_chunk(&self, max_bytes: usize) -> std::io::Result<Vec<u8>> {
+        let mut pos = self.pos.lock().expect("lock");
+        if *pos >= self.data.len() {
+            return Ok(Vec::new());
+        }
+        let end = (*pos + max_bytes).min(self.data.len());
+        let out = self.data[*pos..end].to_vec();
+        *pos = end;
+        Ok(out)
+    }
+
+    fn reset(&self) -> std::io::Result<()> {
+        *self.pos.lock().expect("lock") = 0;
+        Ok(())
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn send_stream_sources_transfers_and_verifies_blake3() {
+    tokio::time::timeout(TEST_TIMEOUT, async {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let dst_dir = dir.path().join("dst");
+        let payload: Vec<u8> = (0..(1024 * 600)).map(|i| (i % 251) as u8).collect();
+        let expected_hash = *blake3::hash(&payload).as_bytes();
+
+        let (id_a, id_b, ep_a, ep_b) = setup_paired_endpoints().await;
+        let b_addrs = ep_b.bound_sockets();
+        let limits = ProtocolLimits::default();
+        let receiver = TransferReceiver::new(&dst_dir, limits, FileCollisionPolicy::Rename);
+        let peer_a = id_a.device_id();
+
+        let recv_task = tokio::spawn(async move {
+            let conn = ep_b
+                .accept_connection()
+                .await
+                .expect("accept")
+                .expect("conn");
+            let summary = receiver
+                .receive_one(&conn, peer_a, |_| true, None, cancel_channel().1)
+                .await
+                .expect("receive");
+            let _ = conn.closed().await;
+            ep_b.close().await;
+            summary
+        });
+
+        let conn_a = ep_a
+            .connect(&id_b.device_id(), &b_addrs)
+            .await
+            .expect("connect");
+        let source: Arc<dyn quicshare_core::StreamFileSource> = Arc::new(MemStreamSource {
+            name: "streamed.bin".into(),
+            data: payload.clone(),
+            pos: std::sync::Mutex::new(0),
+        });
+        let sent = quicshare_core::send_stream_sources(
+            &conn_a,
+            vec![source],
+            limits,
+            None,
+            cancel_channel().1,
+        )
+        .await
+        .expect("send stream");
+        assert_eq!(sent.files_sent, 1);
+        assert_eq!(sent.total_bytes_sent, payload.len() as u64);
+        conn_a.close(0u32.into(), b"done");
+
+        let recv = recv_task.await.expect("join");
+        ep_a.close().await;
+        assert_eq!(recv.files[0].blake3_hash, expected_hash);
+        assert_eq!(
+            fs::read(dst_dir.join("streamed.bin")).expect("read"),
+            payload
+        );
+    })
+    .await
+    .expect("test timed out");
+}

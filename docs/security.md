@@ -63,10 +63,20 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `toml` | `1.2.3` | `MIT OR Apache-2.0` | Server TOML configuration file parser. Assessed **2026-12-26**. |
 | `uuid` | `1.30.0` | `Apache-2.0 OR MIT` | Safe opaque upload/blob IDs validated before disk path construction. Assessed **2026-12-26**. |
 | `url` | `2.5.9` | `MIT OR Apache-2.0` | Validation of `rp_origin` and `relay_url`. Assessed **2026-12-26**. |
+| `uniffi` | `0.33.0` | `MPL-2.0` | Rust↔Kotlin FFI bindings in `quicshare-ffi`. **License note:** `MPL-2.0` file-level weak copyleft is compatible with `GPL-3.0-only` when used unmodified. **Unsafe note:** `crates/quicshare-ffi` sets `unsafe_code = "allow"` solely for UniFFI proc-macro scaffolding; zero hand-written `unsafe` blocks exist in `quicshare-ffi`. Assessed **2026-12-26**. |
+| `net.java.dev.jna:jna` (Android AAR) | `5.15.0` | `Apache-2.0 OR LGPL-2.1` | Android JNA runtime required by UniFFI Kotlin bindings (`libjnidispatch.so`). Assessed **2026-12-26**. |
+| `org.unifiedpush.android:connector` (Android) | `3.3.6` | `Apache-2.0` | Optional UnifiedPush 3.x `PushService` wake-up client (no Google Play Services / FCM). Receives only lightweight wake-up pings, never file payloads or secrets. Assessed **2026-12-26**. |
 
 ### Isolated `unsafe` Usage
 
 - `crates/quicshare-core/src/clipboard.rs` (`os_clipboard_is_concealed`, Windows only): calls `RegisterClipboardFormatW` and `IsClipboardFormatAvailable` on static, NUL-terminated UTF-16 format names (`ExcludeClipboardContentFromMonitorProcessing`, `Clipboard Viewer Ignore`). Both pointers remain valid for the duration of the call and are not retained by the OS.
+- `crates/quicshare-ffi` (`unsafe_code = "allow"` crate-level lint): permitted solely because `uniffi 0.33.0` proc-macro scaffolding expands `unsafe` FFI glue internally. No hand-written `unsafe` blocks exist in `quicshare-ffi`.
+
+### Android Key Storage & Privacy Notes
+
+- Device identity keys are stored in the app-private internal directory (`context.filesDir/quicshare/identity.key`) with `0o600` POSIX permissions inside Android's file-based encryption sandbox; `android:allowBackup="false"` prevents cloud backup of keys and paired-device state.
+- **UnifiedPush privacy:** Optional UnifiedPush endpoints receive only a generic wake-up ping prompting the user to open Receive Mode; file names, metadata, keys, and contents are never sent through a push distributor.
+- **Android clipboard restrictions:** Background clipboard reads are blocked on Android 10+; sending clipboard text requires explicit foreground user action.
 
 ### Known Clipboard Privacy Caveats
 
