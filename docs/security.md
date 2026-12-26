@@ -10,7 +10,8 @@
 - **Key storage:** `OsKeyringStore` uses the OS credential store on desktop targets (`windows-native`, `apple-native`, `linux-native`); `FileKeyStore` provides atomic writes with `0o600` permissions on Unix (and `0o700` on newly created parent directories).
 - **Transfer consent:** Receivers prompt for confirmation on incoming transfers unless the user explicitly enabled auto-accept for that paired device. (Implemented in `quicshare-cli` prompt and `quicshare-desktop` UI/tray/notification approval flow via `receive_from_offer_async`.)
 - **Clipboard privacy:** Respect OS "concealed/sensitive" clipboard hints (such as password managers) and skip syncing those items. Support global pause and per-device toggles. `ClipboardContent`'s `Debug` implementation redacts payloads, and logs contain only sizes, MIME types, sequence numbers, and short device IDs. (Implemented in Phase 5; see platform caveat below.)
-- **End-to-end encryption for server paths:** The optional self-hosted server (`iroh-relay` / storage) must never be able to read file or clipboard contents; it only handles ciphertext, sizes, and timestamps. (Planned.)
+- **End-to-end encryption for server paths:** Relay traffic (`iroh-relay`) is always end-to-end QUIC/TLS encrypted. For cloud drop-box storage (Decision D3 / [ADR 0005](adr/0005-server-storage-and-auth-model.md)), client-side E2E encryption (`QSE1` chunked `AES-256-GCM`) is **enabled by default**; the server stores only opaque client-wrapped `vault_key` blobs (password-derived and optional Passkey PRF-derived). When an owner explicitly disables E2E at setup, blobs and metadata are stored unencrypted on disk (`encrypted = false`), and anyone with server/filesystem access can read them.
+- **Server auth & anti-abuse:** Owner password hashed with Argon2id; unlimited WebAuthn Passkeys (`webauthn-rs`, strict server-side challenge TTL); session/enrollment tokens are 256-bit CSPRNG values stored only as BLAKE3 hashes; `HttpOnly; SameSite=Lax` cookies (+ `Secure` on HTTPS origins); device requests authenticated with Ed25519 signatures over method, path+query, timestamp (`±60s`), single-use nonce (bounded replay cache), and BLAKE3 body hash; per-IP rate limiting (stricter on auth endpoints); strict request body limits; UUID-validated disk paths; streaming size/BLAKE3 verification before atomic commit.
 - **Input hardening:** Enforce strict byte-length limits before CBOR deserialization (256 KiB control frames, 256-byte data headers, 4096-byte pairing frames), validate device names (non-empty, max 128 chars, no control characters), strictly validate filenames (reject traversal, separators, Windows reserved names, control chars, trailing dots/spaces, >255 bytes), enforce offer and concurrency limits, verify full-file BLAKE3 hashes before atomic rename, and fuzz all network-facing parsers (Phase 11).
 - **Unsafe code policy:** Workspace sets `unsafe_code = "deny"`.
 
@@ -49,7 +50,19 @@ Assessed on **2026-12-24** using crates.io, docs.rs, and RustSec advisory lookup
 | `tauri-plugin-notification` | `2.8.1` | `Apache-2.0 OR MIT` | Native OS notifications for incoming offers, completed transfers, and pairing events. Assessed **2026-12-25**. |
 | `tauri-plugin-autostart` | `2.7.0` | `Apache-2.0 OR MIT` | Optional launch-at-login registration (`--background` tray mode). Assessed **2026-12-25**. |
 | `tauri-plugin-dialog` | `2.9.0` | `Apache-2.0 OR MIT` | Native OS file and download-directory pickers (`rfd`). Assessed **2026-12-25**. |
-| `serde_json` | `1.x` | `MIT OR Apache-2.0` | Desktop preferences persistence (`desktop.json`, strict 64 KiB cap) and Tauri IPC payloads. Assessed **2026-12-25**. |
+| `serde_json` | `1.x` | `MIT OR Apache-2.0` | Desktop preferences persistence (`desktop.json`, strict 64 KiB cap), server JSON API, and Tauri IPC payloads. Assessed **2026-12-25**. |
+| `aes-gcm` | `0.11.1` | `Apache-2.0 OR MIT` | Pure Rust `AES-256-GCM` (`zeroize` feature) for WebCrypto-compatible `QSE1` chunked cloud blob/metadata encryption. Assessed **2026-12-26**. |
+| `argon2` | `0.6.0` | `MIT OR Apache-2.0` | Pure Rust Argon2id owner password hashing (`zeroize` feature) in `quicshare-server`. Assessed **2026-12-26**. |
+| `axum` | `0.8.9` | `MIT` | Async HTTP router/server in `quicshare-server` with explicit `DefaultBodyLimit` on JSON and chunk routes. Assessed **2026-12-26**. |
+| `base64` | `0.23.1` | `MIT OR Apache-2.0` | URL-safe Base64 encoding/decoding for `VaultKey`, tokens, and WebAuthn credential IDs. Assessed **2026-12-26**. |
+| `iroh-relay` | `1.7.0` | `MIT OR Apache-2.0` | Optional embedded relay server (`server` feature) for UDP-blocked fallback. **Note:** pulls in `aws-lc-sys` / `tokio-rustls-acme` transitively. Assessed **2026-12-26**. |
+| `rusqlite` | `0.44.0` | `MIT` | SQLite metadata store (`bundled` feature via `libsqlite3-sys 0.41.0`, which bundles **SQLite `3.55.0`**, clearing `RUSTSEC-2026-0459` / `CVE-2026-119375` fixed in `3.54.0`). Assessed **2026-12-26**. |
+| `webauthn-rs` | `0.6.3` | `MPL-2.0` | Passkey (WebAuthn) registration and authentication using RustCrypto backend (no OpenSSL). **License note:** `MPL-2.0` is file-level weak copyleft and compatible with `GPL-3.0-only` when used unmodified as a dependency. Assessed **2026-12-26**. |
+| `tower-http` | `0.6.11` | `MIT` | HTTP middleware utilities (`limit`, `trace`) in `quicshare-server`. Assessed **2026-12-26**. |
+| `tokio-util` | `0.7.20` | `MIT` | `ReaderStream` for constant-memory streaming HTTP blob downloads. Assessed **2026-12-26**. |
+| `toml` | `1.2.3` | `MIT OR Apache-2.0` | Server TOML configuration file parser. Assessed **2026-12-26**. |
+| `uuid` | `1.30.0` | `Apache-2.0 OR MIT` | Safe opaque upload/blob IDs validated before disk path construction. Assessed **2026-12-26**. |
+| `url` | `2.5.9` | `MIT OR Apache-2.0` | Validation of `rp_origin` and `relay_url`. Assessed **2026-12-26**. |
 
 ### Isolated `unsafe` Usage
 

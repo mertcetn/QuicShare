@@ -253,10 +253,12 @@ fn transport_config_for_bind(bind: SocketAddr) -> TransportConfig {
         SocketAddr::V4(v4) => TransportConfig {
             bind_addr_v4: Some(v4),
             bind_addr_v6: None,
+            relay_url: None,
         },
         SocketAddr::V6(v6) => TransportConfig {
             bind_addr_v4: None,
             bind_addr_v6: Some(v6),
+            relay_url: None,
         },
     }
 }

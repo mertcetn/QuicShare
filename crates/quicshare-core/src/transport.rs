@@ -6,7 +6,10 @@ use iroh::endpoint::{
     AfterHandshakeOutcome, BeforeConnectOutcome, Connection, EndpointHooks, QuicTransportConfig,
     VarInt, presets,
 };
-use iroh::{Endpoint, EndpointAddr, EndpointId, PublicKey, SecretKey, TransportAddr};
+use iroh::{
+    Endpoint, EndpointAddr, EndpointId, PublicKey, RelayMap, RelayMode, RelayUrl, SecretKey,
+    TransportAddr,
+};
 
 use crate::error::{IdentityError, TransportError};
 use crate::identity::{DeviceId, DeviceIdentity};
@@ -21,11 +24,13 @@ pub const ERR_CODE_UNPAIRED_PEER: u32 = 0x1001;
 /// Configuration for binding a local `QuicShareEndpoint`.
 ///
 /// Per ADR 0002, public `iroh` relays and public DNS/Pkarr discovery remain disabled
-/// by default; custom self-hosted relay configuration is deferred to Phase 7.
+/// by default. When `relay_url` is set, only that explicit self-hosted `iroh-relay`
+/// URL is configured (never public n0 relays).
 #[derive(Debug, Clone, Default)]
 pub struct TransportConfig {
     pub bind_addr_v4: Option<SocketAddrV4>,
     pub bind_addr_v6: Option<SocketAddrV6>,
+    pub relay_url: Option<String>,
 }
 
 /// Converts an `iroh::EndpointId` into a validated QuicShare `DeviceId`.
@@ -122,6 +127,17 @@ impl QuicShareEndpoint {
             .transport_config(quic_config)
             .hooks(PairedPeerHook { store });
 
+        let has_custom_relay = if let Some(raw_relay) = config.relay_url.as_deref() {
+            let parsed: RelayUrl = raw_relay
+                .trim()
+                .parse()
+                .map_err(|err| TransportError::Bind(format!("invalid relay URL: {err}")))?;
+            builder = builder.relay_mode(RelayMode::Custom(RelayMap::from(parsed)));
+            true
+        } else {
+            false
+        };
+
         if let Some(addr_v4) = config.bind_addr_v4 {
             builder = builder
                 .bind_addr(addr_v4)
@@ -141,7 +157,8 @@ impl QuicShareEndpoint {
         tracing::info!(
             device = %device_id.short_id(),
             sockets = endpoint.bound_sockets().len(),
-            "bound QuicShare transport endpoint (relay disabled)"
+            custom_relay = has_custom_relay,
+            "bound QuicShare transport endpoint"
         );
 
         Ok(Self {
@@ -191,14 +208,40 @@ impl QuicShareEndpoint {
         peer_id: &DeviceId,
         addrs: &[SocketAddr],
     ) -> Result<Connection, TransportError> {
-        if addrs.is_empty() {
+        self.connect_with_relay(peer_id, addrs, None).await
+    }
+
+    /// Connects to a paired peer using direct IP addresses and/or an explicit self-hosted relay URL.
+    pub async fn connect_with_relay(
+        &self,
+        peer_id: &DeviceId,
+        addrs: &[SocketAddr],
+        relay_url: Option<&str>,
+    ) -> Result<Connection, TransportError> {
+        if addrs.is_empty() && relay_url.is_none() {
             return Err(TransportError::NoAddresses);
         }
-        let addr = Self::peer_endpoint_addr(peer_id, addrs)?;
+        let pub_key = PublicKey::from_bytes(peer_id.as_bytes())
+            .map_err(|_| TransportError::InvalidEndpointKey)?;
+        let mut transport_addrs: Vec<TransportAddr> =
+            addrs.iter().copied().map(TransportAddr::Ip).collect();
+        if let Some(raw_relay) = relay_url {
+            let parsed: RelayUrl = raw_relay
+                .trim()
+                .parse()
+                .map_err(|err| TransportError::Connect(format!("invalid relay URL: {err}")))?;
+            transport_addrs.push(TransportAddr::Relay(parsed));
+        }
+        let addr = EndpointAddr::from_parts(pub_key, transport_addrs);
         self.endpoint
             .connect(addr, QUICSHARE_ALPN)
             .await
             .map_err(|err| TransportError::Connect(err.to_string()))
+    }
+
+    /// Waits until the endpoint has established a home relay connection (when relay mode is enabled).
+    pub async fn online(&self) {
+        self.endpoint.online().await;
     }
 
     /// Waits for the next incoming connection accepted by the handshake allowlist hook.

@@ -1,0 +1,44 @@
+# QuicShare self-hosted deployment: API/storage server + iroh-relay sidecar.
+#
+# IMPORTANT: Passkeys (WebAuthn) and WebCrypto require HTTPS (or http://localhost).
+# Terminate TLS for quicshare-server behind a reverse proxy (e.g. Caddy or Nginx)
+# and set QUICSHARE_SERVER_RP_ID / QUICSHARE_SERVER_RP_ORIGIN to your public HTTPS domain.
+
+services:
+  quicshare-server:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: quicshare-server
+    restart: unless-stopped
+    environment:
+      QUICSHARE_SERVER_BIND: "0.0.0.0:8080"
+      QUICSHARE_SERVER_DATA_DIR: "/data"
+      QUICSHARE_SERVER_RP_ID: "${QUICSHARE_RP_ID:-localhost}"
+      QUICSHARE_SERVER_RP_ORIGIN: "${QUICSHARE_RP_ORIGIN:-http://localhost:8080}"
+      QUICSHARE_SERVER_RELAY_URL: "${QUICSHARE_RELAY_URL:-https://relay.example.com}"
+      # Optional: uncomment to run a small embedded relay without the sidecar container:
+      # QUICSHARE_SERVER_EMBEDDED_RELAY_BIND: "0.0.0.0:3340"
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - quicshare-data:/data
+
+  iroh-relay:
+    image: n0computer/iroh-relay:latest
+    container_name: quicshare-iroh-relay
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "7842:7842/udp"
+    volumes:
+      - ./deploy/relay.toml:/config/relay.toml:ro
+      - iroh-relay-certs:/var/lib/iroh-relay/certs
+    command:
+      - "--config-path"
+      - "/config/relay.toml"
+
+volumes:
+  quicshare-data:
+  iroh-relay-certs:

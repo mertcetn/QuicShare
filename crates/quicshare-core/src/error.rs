@@ -236,6 +236,34 @@ pub enum ClipboardError {
     Transfer(#[from] TransferError),
 }
 
+/// Errors produced by optional cloud blob/metadata encryption (`QSE1`).
+#[derive(Debug, Error)]
+pub enum CloudCryptoError {
+    #[error("invalid vault key")]
+    InvalidKey,
+
+    #[error("invalid cloud blob chunk size: {0}")]
+    InvalidChunkSize(usize),
+
+    #[error("unsupported cloud blob format version: {0}")]
+    UnsupportedVersion(u8),
+
+    #[error("invalid cloud blob format: {0}")]
+    InvalidFormat(&'static str),
+
+    #[error("failed to encrypt cloud payload")]
+    Encrypt,
+
+    #[error("failed to decrypt or authenticate cloud payload")]
+    Decrypt,
+
+    #[error("random generation failed: {0}")]
+    Random(String),
+
+    #[error("cloud crypto I/O error: {0}")]
+    Io(#[from] std::io::Error),
+}
+
 /// Top-level error type aggregating all `quicshare-core` errors.
 #[derive(Debug, Error)]
 pub enum CoreError {
@@ -259,4 +287,7 @@ pub enum CoreError {
 
     #[error(transparent)]
     Clipboard(#[from] ClipboardError),
+
+    #[error(transparent)]
+    CloudCrypto(#[from] CloudCryptoError),
 }

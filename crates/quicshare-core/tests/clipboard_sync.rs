@@ -21,6 +21,7 @@ fn loopback_config() -> TransportConfig {
     TransportConfig {
         bind_addr_v4: Some(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 0)),
         bind_addr_v6: None,
+        relay_url: None,
     }
 }
 

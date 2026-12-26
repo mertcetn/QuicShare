@@ -15,6 +15,10 @@ license = "GPL-3.0-only"
 repository = "https://github.com/mertcetn/QuicShare"
 
 [workspace.dependencies]
+aes-gcm = { version = "0.11.1", features = ["zeroize"] }
+argon2 = { version = "0.6.0", features = ["zeroize"] }
+axum = "0.8.9"
+base64 = "0.23.1"
 blake3 = "1.8.9"
 chacha20poly1305 = { version = "0.11.0", features = ["zeroize"] }
 ciborium = "0.2.2"
@@ -22,18 +26,27 @@ clap = { version = "4.6.10", features = ["derive", "env"] }
 ed25519-dalek = "3.0.0"
 getrandom = "0.4.4"
 iroh = { version = "1.7.0", default-features = false, features = ["tls-ring-ml-kem"] }
+iroh-relay = { version = "1.7.0", features = ["server"] }
 mdns-sd = { version = "0.23.1", default-features = false, features = ["async"] }
 png = "0.18.1"
 proptest = "1.12.0"
+rusqlite = { version = "0.44.0", features = ["bundled"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_bytes = "0.11.19"
+serde_json = "1"
 spake2 = "0.4.0"
 subtle = "2.6.1"
 tempfile = "3.27.0"
 thiserror = "2.0.24"
 tokio = { version = "1.55.0", features = ["fs", "io-util", "macros", "net", "rt-multi-thread", "signal", "sync", "time"] }
+tokio-util = { version = "0.7.20", features = ["io"] }
+toml = "1.2.3"
+tower-http = { version = "0.6.11", features = ["limit", "trace"] }
 tracing = "0.1.45"
 tracing-subscriber = { version = "0.3.24", features = ["env-filter"] }
+url = "2.5.9"
+uuid = { version = "1.30.0", features = ["v4", "serde"] }
+webauthn-rs = "0.6.3"
 zeroize = { version = "1.9.2", features = ["derive"] }
 
 [workspace.lints.rust]

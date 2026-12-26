@@ -1,11 +1,13 @@
 pub mod clipboard;
 pub mod clipboard_sync;
+pub mod cloud_crypto;
 pub mod conn_manager;
 pub mod discovery;
 pub mod error;
 pub mod identity;
 pub mod pairing;
 pub mod protocol;
+pub mod server_auth;
 pub mod store;
 pub mod transfer;
 pub mod transport;
@@ -20,6 +22,11 @@ pub use clipboard::{
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use clipboard::{DesktopClipboard, DesktopClipboardWatcher};
 pub use clipboard_sync::{ClipboardSyncEngine, ClipboardSyncEvent, send_clipboard_update};
+pub use cloud_crypto::{
+    AES_GCM_NONCE_LEN, AES_GCM_TAG_LEN, CLOUD_BLOB_HEADER_LEN, CLOUD_BLOB_MAGIC,
+    CLOUD_BLOB_VERSION, DEFAULT_CLOUD_CHUNK_SIZE, MAX_CLOUD_CHUNK_SIZE, VaultKey,
+    decrypt_blob_stream, decrypt_metadata, encrypt_blob_stream, encrypt_metadata,
+};
 pub use conn_manager::{
     BackoffPolicy, ConnectionDirection, ConnectionEvent, ConnectionManager, ConnectionManagerHandle,
 };
@@ -28,8 +35,8 @@ pub use discovery::{
     device_id_hash, is_valid_device_id_hash, parse_discovered_service, resolve_paired_peer,
 };
 pub use error::{
-    ClipboardError, CoreError, DiscoveryError, IdentityError, PairingError, StoreError,
-    TransferError, TransportError,
+    ClipboardError, CloudCryptoError, CoreError, DiscoveryError, IdentityError, PairingError,
+    StoreError, TransferError, TransportError,
 };
 #[cfg(any(target_os = "windows", target_os = "macos", target_os = "linux"))]
 pub use identity::OsKeyringStore;
@@ -49,6 +56,11 @@ pub use protocol::{
     TransferId, decode_control_message, decode_data_header, encode_control_message,
     encode_data_header, extract_safe_filename, read_control_message, read_data_header,
     validate_filename, validate_transfer_offer, write_control_message, write_data_header,
+};
+pub use server_auth::{
+    HEADER_DEVICE_ID, HEADER_NONCE, HEADER_SIGNATURE, HEADER_TIMESTAMP, SignedRequestHeaders,
+    body_blake3_hex, bytes_to_hex, canonical_request_bytes, sign_enrollment_token,
+    sign_server_request, verify_enrollment_token, verify_server_request,
 };
 pub use store::{
     FilePairedDeviceStore, MemoryPairedDeviceStore, PairedDevice, PairedDeviceStore,

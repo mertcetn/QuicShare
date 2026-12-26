@@ -10,6 +10,7 @@ Non-trivial architectural and project decisions are recorded here in numbered fi
 | [0002](0002-transport-iroh.md) | Choose `iroh` as the transport foundation | Accepted |
 | [0003](0003-wire-format-cbor.md) | Choose CBOR (`ciborium`) as the wire format | Accepted |
 | [0004](0004-desktop-ui-tauri-2.md) | Choose Tauri 2 for the desktop application | Accepted |
+| [0005](0005-server-storage-and-auth-model.md) | Optional client-side E2E storage with single-owner Web login and Passkeys | Accepted |
 
 ## Template
 

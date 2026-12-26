@@ -47,8 +47,28 @@ This document records reproducible performance and memory measurements across Qu
 - With `"windows": []` and lazy `WebviewWindowBuilder` creation, background mode runs the full Rust core + system tray + mDNS + clipboard watcher at `0.02%` total CPU and `~4.6 MiB` private memory (`~21.9 MiB` working set) with **zero** WebView2 processes spawned.
 - Measured in a local Windows sandboxed environment with no active paired peers (`netwatch` logged a non-fatal WMI access-denied warning for default-route lookup inside the sandbox). Linux and macOS idle measurements and post-window-close memory reclamation checks on all three OSes remain to be recorded manually.
 
+## Phase 7 — Self-Hosted Server Memory Footprint (Windows)
+
+- **Date:** 2026-12-26
+- **Environment:** Windows (`x86_64-pc-windows-msvc`), Rust `1.99.1`, `--release` profile
+- **Workload:** Start `quicshare-server.exe` on `127.0.0.1:18089` against a fresh SQLite database + temp directory, probe `GET /healthz`, run `POST /api/v1/setup` (Argon2id password hash + E2E wrapped key), upload a **4 MiB** blob via two 2 MiB `PATCH` chunks + `POST /complete` (streaming BLAKE3 verify + atomic rename), and download the full 4 MiB blob back.
+
+### Results
+
+| Metric | Value |
+|---|---|
+| Release binary size (`quicshare-server.exe`) | `14.75 MiB` |
+| Idle memory (Working Set / Private Bytes) | `21.37 MiB` / `1.91 MiB` |
+| Post-4 MiB workload (Working Set / Private Bytes) | `21.57 MiB` / `2.51 MiB` |
+| Peak Working Set (includes transient Argon2id memory) | `40.49 MiB` |
+
+### Observations & Limitations
+
+- Steady-state memory remains **~2.5 MiB private** (`~21.6 MiB` working set) after handling Argon2id setup and a 4 MiB chunked upload/download, fitting comfortably on small free-tier VPS hosts (e.g., 512 MiB RAM).
+- The transient `40.49 MiB` peak is driven by Argon2id's default memory-hard hashing parameters (~19 MiB) during `POST /api/v1/setup`, which is released immediately after hashing.
+- Measured on Windows without an active embedded `iroh-relay` workload. Linux container memory measurement under concurrent `iroh-relay` sessions remains to be recorded.
+
 ## Planned Measurements
 
 - **Phase 4:** Two-machine physical LAN throughput (1 Gbps / Wi-Fi).
-- **Phase 7:** Self-hosted server memory usage under relay and storage workloads.
 - **Phase 8:** Android overnight idle battery drain.

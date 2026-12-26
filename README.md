@@ -4,10 +4,10 @@ QuicShare is an open-source, cross-platform tool for fast file sharing and clipb
 
 ## Status
 
-**Phase 6 — Desktop app (`apps/desktop`, Tauri 2).**
+**Phase 7 — Self-hosted server (`quicshare-server`, Docker / `iroh-relay`).**
 
-- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing (in-process and temporary TCP channel), privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (`RelayMode::Disabled`, handshake allowlist hook), event-driven connection manager with exponential backoff, streaming file transfer protocol (CBOR control messages, 256 KiB pipelined chunks, BLAKE3 verification, resume, cancellation, filename safety, atomic rename, async offer approval), `quicshare-cli` (`pair`, `devices`, `send`, `daemon`, `clipboard`, `remove`), clipboard sync (text + PNG, `192 KiB` inline limit with file-transfer fallback, echo-loop prevention, persisted per-device toggles & global pause, Windows concealed-format exclusion), and the **Tauri 2 desktop app** (`quicshare-desktop`: system tray, always-on-top Drop Box, main window with Devices/Pair/Transfers/Settings, notifications, autostart, and lazy webview lifecycle with zero-npm static frontend).
-- Planned (not yet implemented): self-hosted server / Docker deployment (Phase 7), Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
+- Implemented: Ed25519 device identity and key storage (`KeyStore`, `FileKeyStore`, desktop `OsKeyringStore`, `FallbackKeyStore`), paired-device store (in-memory and versioned CBOR file), SPAKE2 + BLAKE3 + ChaCha20-Poly1305 + Ed25519 pairing (in-process and temporary TCP channel), privacy-preserving mDNS LAN discovery (`_quicshare._udp.local.`), authenticated `iroh` QUIC transport (default `RelayMode::Disabled`, optional self-hosted `RelayMode::Custom` relay fallback), event-driven connection manager with exponential backoff, streaming file transfer protocol (CBOR control messages, 256 KiB pipelined chunks, BLAKE3 verification, resume, cancellation, filename safety, atomic rename, async offer approval), `quicshare-cli` (`pair`, `devices`, `send`, `daemon`, `clipboard`, `remove`), clipboard sync (text + PNG, `192 KiB` inline limit with file-transfer fallback, echo-loop prevention, persisted per-device toggles & global pause, Windows concealed-format exclusion), Tauri 2 desktop app (`quicshare-desktop`: system tray, Drop Box, main window, notifications, autostart, lazy webview lifecycle), and `quicshare-server` (Argon2id + WebAuthn Passkey owner login, optional client-side `QSE1` chunked `AES-256-GCM` E2E storage with wrapped keys, Ed25519 device auth, resumable chunked uploads, HTTP `Range` downloads, quotas, expiry sweeper, rate limiting, embedded or sidecar `iroh-relay`, `Dockerfile` + `docker-compose.yml`).
+- Planned (not yet implemented): Android app (Phase 8), web UI (Phase 9), BLE (Phase 10), and hardening/packaging (Phase 11).
 
 See [docs/PROJECT.md](docs/PROJECT.md) for the full roadmap and open decision points.
 
@@ -46,6 +46,7 @@ CI (`.github/workflows/ci.yml`) runs formatting, Clippy, and tests on Windows, L
 ## Documentation
 
 - [CLI guide](docs/cli.md)
+- [Self-hosting guide](docs/self-hosting.md)
 - [Architecture](docs/architecture.md)
 - [Protocol](docs/protocol.md)
 - [Security baseline](docs/security.md)
